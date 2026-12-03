@@ -289,16 +289,24 @@ def record_power_restoration(region_id: int, reporter_hash: str, comment: str = 
     return status_data
 
 
+SOURCE_MAX_LENGTH = 80  # tamanho da coluna power_utility_bulletins.source
+
+
 def record_utility_bulletin(data: dict) -> dict:
     """
     Registra um boletim ou comunicado oficial da concessionária ou Defesa Civil.
+    A fonte é obrigatória: o CLIMAE não atribui comunicado a nenhum órgão por conta própria.
     """
     municipality = (data.get("municipality") or "").strip()
     headline = (data.get("headline") or "").strip()
     body = (data.get("body") or "").strip()
+    source = data.get("source")
+    source = source.strip() if isinstance(source, str) else ""
 
-    if not municipality or not headline or not body:
-        return {"success": False, "error": "Município, título e conteúdo do boletim são obrigatórios."}
+    if not municipality or not headline or not body or not source:
+        return {"success": False, "error": "Município, fonte, título e conteúdo do boletim são obrigatórios."}
+    if len(source) > SOURCE_MAX_LENGTH:
+        return {"success": False, "error": f"A fonte deve ter no máximo {SOURCE_MAX_LENGTH} caracteres."}
 
     pub_at = data.get("published_at")
     published_dt = make_aware_utc(pub_at) if isinstance(pub_at, datetime) else datetime.now(timezone.utc)
@@ -306,7 +314,7 @@ def record_utility_bulletin(data: dict) -> dict:
     bulletin = PowerUtilityBulletin(
         municipality=municipality,
         region_id=data.get("region_id"),
-        source=data.get("source", "CEEE Grupo Equatorial"),
+        source=source,
         headline=headline,
         body=body,
         affected_customers=data.get("affected_customers"),
@@ -336,51 +344,6 @@ def get_utility_bulletins(municipality: str = None, status: str = None, limit: i
 
     bulletins = query.order_by(PowerUtilityBulletin.published_at.desc()).limit(limit).all()
     return [b.to_dict() for b in bulletins]
-
-
-def seed_sample_bulletins_if_empty():
-    """
-    Popula boletins oficiais exemplares da concessionária e Defesa Civil para a Zona Sul,
-    caso a tabela esteja vazia.
-    """
-    if PowerUtilityBulletin.query.first():
-        return
-
-    now_utc = datetime.now(timezone.utc)
-    sample_bulletins = [
-        PowerUtilityBulletin(
-            municipality="Rio Grande",
-            source="CEEE Grupo Equatorial",
-            headline="Plano de Contingência ativado na Zona Sul devido a rajadas de vento",
-            body="O Grupo CEEE Equatorial mobilizou equipes extras para atendimento preventivo e emergencial em Rio Grande e Pelotas em decorrência de ventos fortes registrados na costa. Clientes que avistarem cabos rompidos devem manter distância e acionar a concessionária pelo 0800 721 2333.",
-            affected_customers=1200,
-            severity="alerta",
-            status="ativo",
-            published_at=now_utc - timedelta(hours=2),
-        ),
-        PowerUtilityBulletin(
-            municipality="Pelotas",
-            source="Defesa Civil RS",
-            headline="Alerta Integrado de Monitoramento de Redes e Queda de Árvores",
-            body="A Defesa Civil do RS mantém monitoramento constante junto às concessionárias na região de Pelotas e entorno. Equipes operacionais sobreavisadas para desobstrução de vias e apoio ao restabelecimento elétrico em caso de vendaval.",
-            affected_customers=None,
-            severity="informativo",
-            status="ativo",
-            published_at=now_utc - timedelta(hours=4),
-        ),
-        PowerUtilityBulletin(
-            municipality="Zona Sul",
-            source="CEEE Grupo Equatorial",
-            headline="Orientações de Segurança em Temporais e Alagamentos",
-            body="Em caso de inundações parciais em residências na Zona Sul, desligue o disjuntor geral imediatamente. Nunca toque em fios caídos em vias públicas. Informe emergências pelo canal WhatsApp (51) 3382-5500 ou aplicativo oficial.",
-            affected_customers=None,
-            severity="informativo",
-            status="ativo",
-            published_at=now_utc - timedelta(hours=8),
-        ),
-    ]
-    db.session.add_all(sample_bulletins)
-    db.session.commit()
 
 
 def get_power_status(region_id: int, reporter_hash: str = None) -> dict:
@@ -470,11 +433,11 @@ def get_power_status(region_id: int, reporter_hash: str = None) -> dict:
         br_time = rest_aware - timedelta(hours=3)
         restored_time_str = br_time.strftime("%H:%M")
 
-    # Matriz de confiança (só fontes reais: concessionária e moradores):
-    # 1. Oficial: boletim crítico recente citando o município
+    # Matriz de confiança (boletim publicado pelo administrador, com fonte declarada, e moradores):
+    # 1. Oficial: boletim recente citando o município com mais de 500 clientes atingidos
     if official_bulletin and (official_bulletin.affected_customers or 0) > 500:
         status_key = "official_outage"
-        status_label = "Interrupção de Energia Confirmada pela Concessionária"
+        status_label = f"Interrupção de Energia Confirmada por {official_bulletin.source or 'fonte não informada'}"
         severity = "danger"
 
     # 2. Confirmação popular: 3+ relatos recentes

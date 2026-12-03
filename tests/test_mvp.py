@@ -437,10 +437,34 @@ def test_power_official_bulletins_api(client, monkeypatch):
         assert res_status.status_code == 200
         status_data = res_status.get_json()
         assert status_data["status"] == "official_outage"
-        assert "Concessionária" in status_data["label"]
+        assert status_data["label"] == "Interrupção de Energia Confirmada por CEEE Grupo Equatorial"
         assert status_data["official_bulletin"] is not None
         assert status_data["official_bulletin"]["affected_customers"] == 2400
         assert status_data["official_bulletin"]["severity"] == "critico"
+
+
+def test_bulletin_requires_source_and_label_uses_it(client, monkeypatch):
+    """Sem fonte o boletim é recusado; o rótulo de confirmação cita a fonte do próprio boletim."""
+    from app.models import PowerUtilityBulletin
+    from app.services import power_service
+    assert not hasattr(power_service, "seed_sample_bulletins_if_empty")
+    monkeypatch.setenv("ADMIN_API_TOKEN", "token-de-teste")
+    headers = {"X-Admin-Token": "token-de-teste"}
+    base = {"municipality": "Rio Grande", "headline": "Queda", "body": "Equipes em campo.",
+            "affected_customers": 900}
+    for bad in ({}, {"source": ""}, {"source": "   "}, {"source": 123}, {"source": "x" * 81}):
+        res = client.post("/api/power/bulletins", json={**base, **bad}, headers=headers)
+        assert res.status_code == 400, bad
+    with client.application.app_context():
+        assert PowerUtilityBulletin.query.count() == 0
+        rid = Region.query.first().id
+
+    res = client.post("/api/power/bulletins", json={**base, "source": "  Defesa Civil RS "}, headers=headers)
+    assert res.status_code == 201
+    assert res.get_json()["bulletin"]["source"] == "Defesa Civil RS"
+    status = client.get(f"/api/power/status/{rid}").get_json()
+    assert status["label"] == "Interrupção de Energia Confirmada por Defesa Civil RS"
+    assert "Concessionária" not in status["label"]
 
 
 

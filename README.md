@@ -215,21 +215,21 @@ feita direto pela API, com um token de administrador.
 curl -X POST http://127.0.0.1:5000/api/power/bulletins \
   -H "Content-Type: application/json" \
   -H "X-Admin-Token: SEU_TOKEN" \
-  -d '{"municipality": "Pelotas", "headline": "Interrupção no Centro", "body": "Equipes em campo; previsão de retorno às 18h.", "affected_customers": 1200, "severity": "critico"}'
+  -d '{"municipality": "Pelotas", "source": "CEEE Grupo Equatorial", "headline": "Interrupção no Centro", "body": "Equipes em campo; previsão de retorno às 18h.", "affected_customers": 1200, "severity": "critico"}'
 ```
 
 | Campo | Obrigatório | Observação |
 | --- | --- | --- |
 | `municipality` | sim | Município como cadastrado nas regiões; `Zona Sul`, `Geral` ou `Rio Grande do Sul` valem para todas as regiões. |
 | `headline`, `body` | sim | Título e texto do comunicado. |
-| `affected_customers` | não | Acima de **500**, o painel da região passa a "Interrupção de Energia Confirmada pela Concessionária". |
+| `source` | sim | Quem emitiu o comunicado (ex.: `CEEE Grupo Equatorial`, `Defesa Civil RS`), até 80 caracteres. Não há padrão: o CLIMAE não atribui comunicado a nenhum órgão por conta própria. |
+| `affected_customers` | não | Acima de **500**, o painel da região passa a "Interrupção de Energia Confirmada por {source}". |
 | `severity` | não | `informativo`, `alerta` (padrão) ou `critico`. |
 | `status` | não | `ativo` (padrão). Só boletins ativos das últimas **48 h** aparecem no painel. |
-| `source` | não | Padrão: `CEEE Grupo Equatorial`. |
 | `region_id` | não | Região específica (opcional; o painel filtra pelo município). |
 
 A data de publicação é sempre o momento do envio. Resposta `201` = publicado;
-`403` = token ausente ou errado; `400` = campo obrigatório faltando.
+`403` = token ausente ou errado; `400` = campo obrigatório faltando (inclusive `source`).
 
 ---
 

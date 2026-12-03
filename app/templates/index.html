@@ -1311,7 +1311,7 @@
                     <div style="flex: 1; min-width: 220px;">
                         <div style="font-size: 0.7rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: 0.05em;">
                             <span>📢 Nota Oficial</span>
-                            <span id="powerOfficialSource" class="badge" style="background: rgba(14, 165, 233, 0.15); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.3); font-size: 0.62rem; padding: 1px 5px;">CEEE Grupo Equatorial</span>
+                            <span id="powerOfficialSource" class="badge" style="background: rgba(14, 165, 233, 0.15); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.3); font-size: 0.62rem; padding: 1px 5px;">--</span>
                         </div>
                         <div id="powerOfficialHeadline" style="font-size: 0.78rem; color: #f8fafc; font-weight: 600; margin-top: 3px; line-height: 1.35;">
                             --
@@ -1723,7 +1723,7 @@
                 <div style="padding: 0.75rem 0.85rem; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px;">
                     <div style="font-size: 0.72rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; margin-bottom: 4px;">Canais Oficiais de Atendimento:</div>
                     <div style="font-size: 0.74rem; color: #cbd5e1; line-height: 1.5;">
-                        • <strong>CEEE Grupo Equatorial:</strong> 0800 721 2333 | WhatsApp: (51) 3382-5500<br>
+                        • <strong>Concessionária de energia:</strong> use os canais indicados na conta de luz ou no site oficial<br>
                         • <strong>Defesa Civil Estadual:</strong> 199 | <strong>Bombeiros:</strong> 193
                     </div>
                 </div>
@@ -3519,8 +3519,9 @@
                 badge.style.background = 'rgba(239, 68, 68, 0.2)';
                 badge.style.color = '#fca5a5';
                 badge.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-                badge.innerText = 'Interrupção Confirmada (CEEE)';
-                desc.innerText = data.official_bulletin?.headline || 'Interrupção de energia confirmada pela concessionária.';
+                const bulletinSource = data.official_bulletin?.source || 'fonte não informada';
+                badge.innerText = `Interrupção Confirmada (${bulletinSource})`;
+                desc.innerText = data.official_bulletin?.headline || `Interrupção de energia confirmada por ${bulletinSource}.`;
             } else if (data.status === 'outage_reported') {
                 dot.style.background = '#ef4444';
                 dot.style.boxShadow = '0 0 10px rgba(239, 68, 68, 0.6)';
@@ -3637,7 +3638,7 @@
             const affBox = document.getElementById('bulletinModalAffectedBox');
             const affEl = document.getElementById('bulletinModalAffected');
 
-            if (srcEl) srcEl.innerText = b.source || 'Concessionária';
+            if (srcEl) srcEl.innerText = b.source || 'Fonte não informada';
             if (sevEl) {
                 sevEl.innerText = (b.severity || 'alerta').toUpperCase();
                 sevEl.style.background = b.severity === 'critico' ? 'rgba(239, 68, 68, 0.25)' : (b.severity === 'alerta' ? 'rgba(234, 179, 8, 0.2)' : 'rgba(14, 165, 233, 0.2)');
