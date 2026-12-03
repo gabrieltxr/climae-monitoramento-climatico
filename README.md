@@ -5,7 +5,7 @@
 [![Database](https://img.shields.io/badge/database-SQLite%20%2F%20SQLAlchemy-green.svg)](https://www.sqlite.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteorológico baseado em modelos numéricos, avaliação contínua de risco geoespacial, telemetria rodoviária e análise climatológica histórica para **56 regiões e bairros distribuídos em 8 municípios da Zona Sul do Rio Grande do Sul**.
+Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteorológico baseado em modelos numéricos, avaliação contínua de risco geoespacial, condição estimada de corredores viários e análise climatológica histórica para **56 regiões e bairros distribuídos em 8 municípios da Zona Sul do Rio Grande do Sul**.
 
 > **Sobre os dados meteorológicos:** as condições "atuais" e das últimas 12 horas do
 > painel são **estimativas dos modelos** (ECMWF, GFS e ICON, via API de previsão do
@@ -35,17 +35,19 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
   * **Revelação Progressiva (Zoom 12 a 14+):** Conforme o zoom se aproxima, bairros vizinhos (raio de 8 km a 22 km) revelam automaticamente seus nomes e rótulos de forma harmoniosa e sem colisão.
 * **Persistência de Região:** Sincronização em dupla camada (`localStorage` + cookie HTTP) para manter a seleção do usuário mesmo após recarregar a página.
 
-### 03. Índice de Risco Climático Dinâmico (`v0.2-dinâmico`)
+### 03. Índice de Risco Climático Dinâmico (`v0.3-dinamico`)
 * Pontuação explicável de 0 a 100 pontos calculada por motor probabilístico ponderado.
 * **Pesos Analíticos:**
   * **Precipitação e Saturação (40% / máx. 40 pts):** Volume acumulado/previsto em 24h e probabilidade de tempestade.
   * **Histórico e Vulnerabilidade Local (35% / máx. 35 pts):** Densidade de ocorrências históricas na região com baseline calibrado.
-  * **Vento e Tráfego Rodoviário (25% / máx. 25 pts):** Pico de rajadas de vento, umidade relativa crítica e retenções/bloqueios rodoviários ativos.
+  * **Condições Complementares (25% / máx. 25 pts):** Pico de vento (até 21 pts) e umidade relativa crítica (até 4 pts).
+* **Sem trânsito no cálculo (desde a `v0.3`):** a condição dos corredores (painel 04) é estimada a partir da mesma previsão de chuva e vento; somá-la contava o clima duas vezes. Avaliações gravadas antes guardam `v0.2-dinamico` em `method_version`.
 * **Faixas de Severidade:** `0–24` Baixo | `25–49` Moderado | `50–74` Alto | `75–100` Muito Alto.
 
-### 04. Situação das Rodovias e Corredores de Tráfego
-* Monitoramento dos 7 eixos rodoviários estratégicos da região: **BR-116**, **BR-392**, **BR-471** e **ERS-265**.
-* Condições de pista, interdições ativas, pontos de alagamento e integração direta no cálculo do índice de risco local.
+### 04. Rodovias — Condição Estimada
+* **Não é dado de trânsito:** nenhuma informação vem da PRF, Ecosul, DNIT, DAER ou da travessia. Para cada corredor, o CLIMAE compara a chuva (última hora e próximas 24h) e o vento previstos nos municípios atravessados com limiares próprios do trecho, e descreve o que a previsão indica (chuva na pista, alagamento, vento na balsa, neblina).
+* 7 corredores: **BR-116**, **BR-392**, **BR-471**, **BR-293**, **ERS-734** (Rio Grande ↔ Cassino), **ERS-265** e a **travessia Rio Grande ↔ São José do Norte**. Trechos fora dos 8 municípios do catálogo (Capão do Leão, Piratini) não têm dado próprio: entram só pelos municípios do catálogo.
+* Não entra no índice de risco (ver painel 03).
 
 ### 05. Central de Alertas e Normalizações
 * Geração automatizada de alertas operacionais para:
@@ -65,7 +67,7 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 
 ### 07. Histórico de Eventos e Ocorrências Documentadas
 * Registro georreferenciado de eventos adversos (alagamentos, destelhamentos, quedas de árvores, ressacas).
-* Fontes integradas: Defesa Civil RS, S2iD, ANA, Praticagem da Barra, SANEP e PRF/Ecosul.
+* Cada ocorrência traz a fonte citada no cadastro (ex.: Defesa Civil RS, S2iD, ANA, Praticagem da Barra, SANEP, PRF/Ecosul). Não há integração automática com esses órgãos.
 * Filtros dinâmicos por município, bairro, nível de severidade e período.
 
 ---

@@ -20,8 +20,8 @@ def run_scheduled_cycle(app):
     """
     Executa o ciclo periódico completo na ordem lógica:
     1. Coleta meteorológica Open-Meteo
-    2. Atualização de telemetria dos corredores de tráfego (+ medições INMET, se houver token)
-    3. Avaliação de risco e geração de alertas (incorporando clima + rodovias)
+    2. Condição estimada dos corredores viários a partir da previsão (+ medições INMET, se houver token)
+    3. Avaliação de risco e geração de alertas (os corredores não entram no risco)
     """
     with app.app_context():
         try:

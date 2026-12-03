@@ -1379,11 +1379,11 @@
             </div>
         </div>
 
-        <!-- 04. PAINEL DE TRÂNSITO (PRF & ECOSUL) -->
+        <!-- 04. CONDIÇÃO ESTIMADA DOS CORREDORES (previsão dos modelos; sem dado real de trânsito) -->
         <div class="card">
             <div class="card-header">
-                <h2>04. Situação das Rodovias</h2>
-                <span class="badge sev-baixa" id="trafficSourceStatus">PRF & Ecosul</span>
+                <h2>04. Rodovias — Condição Estimada</h2>
+                <span class="badge sev-baixa" id="trafficSourceStatus">Estimativa</span>
             </div>
 
             <!-- AVISO INTERATIVO DE NOVA ATUALIZAÇÃO (Oculto por padrão) -->
@@ -1392,9 +1392,9 @@
                 <span style="text-decoration: underline; font-weight: 600; color: #38bdf8;">Clique para atualizar</span>
             </div>
 
-            <div id="trafficCorridors" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.85rem;"></div>
+            <div id="trafficCorridors" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.85rem;">Estimada pelo CLIMAE a partir da previsão de chuva e vento de cada trecho. Não é informe da PRF, Ecosul, DNIT ou DAER e não mostra trânsito real, bloqueios ou acidentes. Não entra no índice de risco.</div>
             <ul id="trafficList" style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.65rem;">
-                <li style="color:var(--text-muted); padding: 0.5rem 0;">Consultando boletins dos corredores rodoviários...</li>
+                <li style="color:var(--text-muted); padding: 0.5rem 0;">Calculando a condição estimada dos corredores...</li>
             </ul>
         </div>
     </div>
@@ -2865,7 +2865,7 @@
                 }
 
                 const highwayName = t.highway || t.event_type || 'Rodovia';
-                const sourceName = t.source || 'Telemetria CLIMAE';
+                const sourceName = t.source || 'Estimativa CLIMAE (previsão dos modelos)';
                 const timeVal = t.reported_at || t.updated_at || '';
 
                 return `

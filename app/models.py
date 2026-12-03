@@ -73,7 +73,7 @@ class TrafficEvent(db.Model):
     highway = db.Column(db.String(120), nullable=True, index=True)      # Ex: "BR-116", "BR-392"
     status = db.Column(db.String(50), nullable=False)                   # Normal, Atenção, Alerta, etc.
     description = db.Column(db.Text, nullable=True)                     # Detalhamento da pista / tráfego
-    source = db.Column(db.String(100), nullable=False)                  # Ex: "PRF / Ecosul + Telemetria CLIMAE"
+    source = db.Column(db.String(100), nullable=False)                  # Ex: "Estimativa CLIMAE (previsão dos modelos)"
     reported_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Campos de compatibilidade para consultas legadas

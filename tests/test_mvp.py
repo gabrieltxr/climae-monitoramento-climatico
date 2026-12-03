@@ -88,8 +88,9 @@ def test_risk_and_alert_deduplication(client):
         assert Alert.query.count() == len(first_run)
 
 
-def test_traffic_impact_on_risk_assessment(client):
-    """Valida a integração dinâmica da telemetria de trânsito no cálculo de risco da região."""
+def test_corridor_condition_does_not_change_risk(client):
+    """A condição dos corredores é estimada da mesma previsão: não pode somar de novo no risco."""
+    from app.services.risk_engine import METHOD_VERSION
     with client.application.app_context():
         reg = Region.query.first()  # municipality = "Rio Grande"
         now = datetime.now(timezone.utc)
@@ -107,28 +108,57 @@ def test_traffic_impact_on_risk_assessment(client):
         db.session.commit()
 
         base_risk = calculate_region_risk(reg)
-        assert base_risk.factors["condicoes_complementares_25pct"]["eventos_transito_ativos"] == 0
-        assert base_risk.factors["condicoes_complementares_25pct"]["impacto_transito_pontos"] == 0.0
+        assert base_risk.method_version == METHOD_VERSION == "v0.3-dinamico"
+        comp = base_risk.factors["condicoes_complementares_25pct"]
+        assert "eventos_transito_ativos" not in comp and "impacto_transito_pontos" not in comp
 
-        # Adiciona intercorrência crítica no corredor ERS-734 de Rio Grande
-        traffic_ev = TrafficEvent(
-            highway="ERS-734 (Corredor Urbano-Litorâneo — Rio Grande ↔ Balneário Cassino)",
-            status="Alerta de Alagamento na Pista",
-            description="Lâmina d'água no trevo de acesso",
-            source="DAER-RS / CRBM",
-            reported_at=now,
-        )
-        db.session.add(traffic_ev)
+        # Corredor de Rio Grande em alerta (e um evento antigo ligado à região): nada muda.
+        db.session.add_all([
+            TrafficEvent(
+                highway="ERS-734 (Corredor Urbano-Litorâneo — Rio Grande ↔ Balneário Cassino)",
+                status="Alerta de Alagamento na Pista",
+                description="Chuva forte estimada",
+                source="Estimativa CLIMAE (previsão dos modelos)",
+                reported_at=now,
+            ),
+            TrafficEvent(region_id=reg.id, status="Crítico", description="legado", source="x", reported_at=now),
+        ])
         db.session.commit()
 
-        # Recalcula o risco: agora deve detectar o corredor afetado do município
         updated_risk = calculate_region_risk(reg)
-        comp = updated_risk.factors["condicoes_complementares_25pct"]
-        assert comp["eventos_transito_ativos"] == 1
-        assert comp["impacto_transito_pontos"] == 3.0
-        assert updated_risk.score > base_risk.score
-        # A intercorrência em rodovia também eleva o fator dinâmico de ativação da vulnerabilidade
-        assert updated_risk.factors["vulnerabilidade_historico_35pct"]["pontos"] > base_risk.factors["vulnerabilidade_historico_35pct"]["pontos"]
+        assert updated_risk.score == base_risk.score
+        assert updated_risk.factors == base_risk.factors
+
+
+def test_wind_gets_traffic_points_in_v03(client):
+    """Os 3 pts do trânsito foram para o vento: 70 km/h vale 21 pts, a categoria ainda chega a 25."""
+    with client.application.app_context():
+        reg = Region.query.first()
+        now = datetime.now(timezone.utc)
+        db.session.add(WeatherObservation(region_id=reg.id, observed_at=now, is_forecast=False,
+                                          precipitation_mm=0.0, wind_speed=70.0, humidity_percent=50.0,
+                                          source="Open-Meteo"))
+        db.session.commit()
+        comp = calculate_region_risk(reg, persist=False).factors["condicoes_complementares_25pct"]
+        assert comp["pontos"] == 21.0 and comp["maximo"] == 25
+
+
+def test_corridor_panel_is_labeled_as_estimate(client):
+    """Painel 04: fonte é a estimativa do CLIMAE, nunca PRF/Ecosul/DAER."""
+    from pathlib import Path
+    from app.collectors.traffic_collector import HIGHWAY_CORRIDORS, SOURCE_LABEL
+    from app.regions_catalog import REGIONS
+    data = client.get("/api/traffic").get_json()
+    assert len(data) == 7
+    assert {d["source"] for d in data} == {SOURCE_LABEL}
+    for d in data:
+        assert "PRF" not in d["description"] and "Ecosul" not in d["description"]
+    catalog = {r["city"] for r in REGIONS}
+    for corridor in HIGHWAY_CORRIDORS:
+        assert set(corridor["municipalities"]) <= catalog
+    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "PRF & Ecosul</span>" not in template
+    assert "Não é informe da PRF" in template
 
 
 def test_alerts_pagination_api(client):
