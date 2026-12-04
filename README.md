@@ -201,6 +201,8 @@ O esquema é versionado com Flask-Migrate (Alembic), na pasta `migrations/`.
   arquivo criado em `migrations/versions/` e aplique com `flask db upgrade`. Um teste
   falha se algum modelo ficar diferente das migrations.
 * Antes de aplicar no banco de produção, pare o servidor e faça uma cópia do arquivo `.db`.
+* **Postgres:** defina `DATABASE_URL=postgresql://...`. Para rodar os testes nele, use `TEST_DATABASE_URL=postgresql+psycopg2://...`
+  apontando para um banco **vazio e descartável** (os testes apagam as tabelas). O CI roda nos dois bancos.
 
 ### Publicar boletins oficiais de energia
 

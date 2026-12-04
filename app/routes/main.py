@@ -232,7 +232,7 @@ def api_occurrences():
     if dt_end:
         query = query.filter(Occurrence.occurred_at <= dt_end)
 
-    items = query.order_by(Occurrence.occurred_at.desc()).all()
+    items = query.order_by(Occurrence.occurred_at.desc(), Occurrence.id.asc()).all()
 
     result = []
     for item in items:
