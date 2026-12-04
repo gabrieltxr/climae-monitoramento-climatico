@@ -1,7 +1,11 @@
 from datetime import datetime, timezone
-from app.models import db, Region, WeatherObservation, Occurrence, TrafficEvent, RiskAssessment
+from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment
+from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, recent_current_observation
 
-METHOD_VERSION = "v0.2-dinamico"
+# v0.3: o trânsito saiu do cálculo. A "situação das rodovias" é estimada a partir da
+# mesma previsão de chuva/vento já pontuada aqui (não há dado real de PRF/Ecosul/DAER),
+# então contava o clima duas vezes. Os 3 pts que eram do trânsito foram para o vento.
+METHOD_VERSION = "v0.3-dinamico"
 
 
 def classify_score(score: float, is_provisional: bool = False) -> str:
@@ -29,20 +33,17 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
     Categorias:
     - 40% Precipitação (Volume acumulado + probabilidade ponderada pelo volume)
     - 35% Vulnerabilidade e histórico (Suscetibilidade ativada dinamicamente pela ameaça)
-    - 25% Condições complementares (Vento efetivo > 25km/h, saturação atmosférica, trânsito)
+    - 25% Condições complementares (Vento efetivo > 25km/h, saturação atmosférica)
 
     persist=False calcula sem gravar (usado pelas rotas GET); só o agendador grava.
     """
     now_utc = datetime.now(timezone.utc)
     current_hour_floor = now_utc.replace(minute=0, second=0, microsecond=0)
 
-    # 1. Buscar dados meteorológicos atuais e previsão de 24h
-    current_obs = (
-        WeatherObservation.query
-        .filter_by(region_id=region.id, is_forecast=False)
-        .order_by(WeatherObservation.observed_at.desc())
-        .first()
-    )
+    # 1. Buscar dados meteorológicos atuais e previsão de 24h. A estimativa "atual" só vale
+    #    se for recente (CURRENT_OBS_MAX_AGE_MINUTES): com a coleta parada, a última gravada
+    #    pode ter dias e não descreve o agora.
+    current_obs = recent_current_observation(region.id, now_utc)
     # Apenas horários a partir da hora corrente: previsões vencidas (ainda não purgadas)
     # não podem ser contabilizadas como chuva/vento "previstos".
     forecasts_24h = (
@@ -54,14 +55,17 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
         .all()
     )
 
-    # Se não houver dado meteorológico algum, não assume que é seguro: marca como Inconclusivo
+    # Sem estimativa recente nem previsão futura, não assume que é seguro: marca como Inconclusivo
     if not current_obs and not forecasts_24h:
         assessment = RiskAssessment(
             region_id=region.id,
             assessed_at=now_utc,
-            risk_level="Inconclusivo (Sem dados meteorológicos)",
+            risk_level="Inconclusivo",  # o motivo vai em factors["warning"]; a coluna é String(30)
             score=None,
-            factors={"warning": "Dados meteorológicos ausentes para esta região."},
+            factors={"warning": (
+                f"Sem estimativa do modelo nos últimos {CURRENT_OBS_MAX_AGE_MINUTES} min nem previsão "
+                "para as próximas horas (coleta parada ou região sem dados)."
+            )},
             method_version=METHOD_VERSION,
         )
         if persist:
@@ -102,11 +106,11 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
     peak_wind = max(current_wind, max_forecast_wind)
     humidity = (current_obs.humidity_percent or 0.0) if current_obs else 0.0
 
-    # Vento: brisa suave (<= 25 km/h) não pontua risco. Escala de 25 km/h a 70 km/h até 18 pts
+    # Vento: brisa suave (<= 25 km/h) não pontua risco. Escala de 25 km/h a 70 km/h até 21 pts
     if peak_wind <= 25.0:
         wind_pts = 0.0
     else:
-        wind_pts = min(18.0, ((peak_wind - 25.0) / 45.0) * 18.0)
+        wind_pts = min(21.0, ((peak_wind - 25.0) / 45.0) * 21.0)
 
     # Umidade: apenas saturação atmosférica com potencial de neblina severa ou chuva em curso pontua
     if humidity >= 95.0 and peak_wind <= 18.0:
@@ -118,32 +122,15 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
     else:
         hum_pts = 0.0
 
-    # Telemetria Viária: intercorrências ativas nos corredores viários do município
-    from app.collectors.traffic_collector import get_active_traffic_events_for_municipality
-    active_corridor_events = get_active_traffic_events_for_municipality(region.municipality)
-    legacy_events = TrafficEvent.query.filter_by(region_id=region.id).filter(
-        TrafficEvent.status.in_(["Ativo", "Alerta", "Crítico", "Atenção"])
-    ).all()
-    all_adverse_events = active_corridor_events + legacy_events
-    active_traffic_count = len(all_adverse_events)
-
-    if any(any(k in (ev.status or "") for k in ["Alerta", "Crítico", "Crítica", "Suspensão"]) for ev in all_adverse_events):
-        traffic_pts = 3.0
-    elif active_traffic_count > 0:
-        traffic_pts = 1.5
-    else:
-        traffic_pts = 0.0
-
-    comp_score = round(min(25.0, wind_pts + hum_pts + traffic_pts), 1)
+    comp_score = round(min(25.0, wind_pts + hum_pts), 1)
 
     # --- ATIVAÇÃO DINÂMICA DA VULNERABILIDADE HISTÓRICA ---
     # A vulnerabilidade só se materializa em risco efetivo proporcionalmente à ameaça em curso
     act_rain = min(1.0, total_expected_rain / 40.0)
     act_wind = min(1.0, max(0.0, (peak_wind - 25.0) / 45.0))
-    act_traffic = 0.35 if active_traffic_count > 0 else 0.0
 
     # Piso residual cautelar de 10% (mantém ~3.5 pts se vuln=35 em dias de céu limpo)
-    threat_factor = min(1.0, max(0.10, act_rain + (0.50 * act_wind) + act_traffic))
+    threat_factor = min(1.0, max(0.10, act_rain + (0.50 * act_wind)))
     history_score = round(min(35.0, intrinsic_vuln * threat_factor), 1)
 
     # --- SOMA FINAL EQUILIBRADA (0 a 100) ---
@@ -170,8 +157,6 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
             "maximo": 25,
             "vento_pico_kmh": round(peak_wind, 1),
             "umidade_atual_pct": humidity,
-            "eventos_transito_ativos": active_traffic_count,
-            "impacto_transito_pontos": traffic_pts,
         },
     }
 

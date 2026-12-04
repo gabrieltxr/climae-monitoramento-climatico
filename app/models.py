@@ -73,7 +73,7 @@ class TrafficEvent(db.Model):
     highway = db.Column(db.String(120), nullable=True, index=True)      # Ex: "BR-116", "BR-392"
     status = db.Column(db.String(50), nullable=False)                   # Normal, Atenção, Alerta, etc.
     description = db.Column(db.Text, nullable=True)                     # Detalhamento da pista / tráfego
-    source = db.Column(db.String(100), nullable=False)                  # Ex: "PRF / Ecosul + Telemetria CLIMAE"
+    source = db.Column(db.String(100), nullable=False)                  # Ex: "Estimativa CLIMAE (previsão dos modelos)"
     reported_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     # Campos de compatibilidade para consultas legadas
@@ -259,7 +259,7 @@ class PowerUtilityBulletin(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     municipality = db.Column(db.String(60), nullable=False, index=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=True)
-    source = db.Column(db.String(80), default="CEEE Grupo Equatorial")
+    source = db.Column(db.String(80))  # obrigatória na API; sem padrão para não atribuir comunicado a ninguém
     headline = db.Column(db.String(160), nullable=False)
     body = db.Column(db.Text, nullable=False)
     affected_customers = db.Column(db.Integer, nullable=True)

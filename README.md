@@ -5,7 +5,7 @@
 [![Database](https://img.shields.io/badge/database-SQLite%20%2F%20SQLAlchemy-green.svg)](https://www.sqlite.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteorológico baseado em modelos numéricos, avaliação contínua de risco geoespacial, telemetria rodoviária e análise climatológica histórica para **56 regiões e bairros distribuídos em 8 municípios da Zona Sul do Rio Grande do Sul**.
+Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteorológico baseado em modelos numéricos, avaliação contínua de risco geoespacial, condição estimada de corredores viários e análise climatológica histórica para **56 regiões e bairros distribuídos em 8 municípios da Zona Sul do Rio Grande do Sul**.
 
 > **Sobre os dados meteorológicos:** as condições "atuais" e das últimas 12 horas do
 > painel são **estimativas dos modelos** (ECMWF, GFS e ICON, via API de previsão do
@@ -35,17 +35,20 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
   * **Revelação Progressiva (Zoom 12 a 14+):** Conforme o zoom se aproxima, bairros vizinhos (raio de 8 km a 22 km) revelam automaticamente seus nomes e rótulos de forma harmoniosa e sem colisão.
 * **Persistência de Região:** Sincronização em dupla camada (`localStorage` + cookie HTTP) para manter a seleção do usuário mesmo após recarregar a página.
 
-### 03. Índice de Risco Climático Dinâmico (`v0.2-dinâmico`)
+### 03. Índice de Risco Climático Dinâmico (`v0.3-dinamico`)
 * Pontuação explicável de 0 a 100 pontos calculada por motor probabilístico ponderado.
 * **Pesos Analíticos:**
   * **Precipitação e Saturação (40% / máx. 40 pts):** Volume acumulado/previsto em 24h e probabilidade de tempestade.
   * **Histórico e Vulnerabilidade Local (35% / máx. 35 pts):** Densidade de ocorrências históricas na região com baseline calibrado.
-  * **Vento e Tráfego Rodoviário (25% / máx. 25 pts):** Pico de rajadas de vento, umidade relativa crítica e retenções/bloqueios rodoviários ativos.
+  * **Condições Complementares (25% / máx. 25 pts):** Pico de vento (até 21 pts) e umidade relativa crítica (até 4 pts).
+* **Sem trânsito no cálculo (desde a `v0.3`):** a condição dos corredores (painel 04) é estimada a partir da mesma previsão de chuva e vento; somá-la contava o clima duas vezes. Avaliações gravadas antes guardam `v0.2-dinamico` em `method_version`.
 * **Faixas de Severidade:** `0–24` Baixo | `25–49` Moderado | `50–74` Alto | `75–100` Muito Alto.
+* **Dados velhos não viram "Baixo":** a estimativa "atual" só entra se tiver até `CURRENT_OBS_MAX_AGE_MINUTES` (padrão 60, no `.env`). Com a coleta parada e sem previsão para as próximas horas, o risco fica `Inconclusivo`. O mapa mostra "--", o painel 01 avisa "Dados desatualizados" e os corredores do painel 04 ficam "Sem dado recente" quando a última avaliação passa desse limite.
 
-### 04. Situação das Rodovias e Corredores de Tráfego
-* Monitoramento dos 7 eixos rodoviários estratégicos da região: **BR-116**, **BR-392**, **BR-471** e **ERS-265**.
-* Condições de pista, interdições ativas, pontos de alagamento e integração direta no cálculo do índice de risco local.
+### 04. Rodovias — Condição Estimada
+* **Não é dado de trânsito:** nenhuma informação vem da PRF, Ecosul, DNIT, DAER ou da travessia. Para cada corredor, o CLIMAE compara a chuva (última hora e próximas 24h) e o vento previstos nos municípios atravessados com limiares próprios do trecho, e descreve o que a previsão indica (chuva na pista, alagamento, vento na balsa, neblina).
+* 7 corredores: **BR-116**, **BR-392**, **BR-471**, **BR-293**, **ERS-734** (Rio Grande ↔ Cassino), **ERS-265** e a **travessia Rio Grande ↔ São José do Norte**. Trechos fora dos 8 municípios do catálogo (Capão do Leão, Piratini) não têm dado próprio: entram só pelos municípios do catálogo.
+* Não entra no índice de risco (ver painel 03).
 
 ### 05. Central de Alertas e Normalizações
 * Geração automatizada de alertas operacionais para:
@@ -65,7 +68,7 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 
 ### 07. Histórico de Eventos e Ocorrências Documentadas
 * Registro georreferenciado de eventos adversos (alagamentos, destelhamentos, quedas de árvores, ressacas).
-* Fontes integradas: Defesa Civil RS, S2iD, ANA, Praticagem da Barra, SANEP e PRF/Ecosul.
+* Cada ocorrência traz a fonte citada no cadastro (ex.: Defesa Civil RS, S2iD, ANA, Praticagem da Barra, SANEP, PRF/Ecosul). Não há integração automática com esses órgãos.
 * Filtros dinâmicos por município, bairro, nível de severidade e período.
 
 ---
@@ -213,21 +216,21 @@ feita direto pela API, com um token de administrador.
 curl -X POST http://127.0.0.1:5000/api/power/bulletins \
   -H "Content-Type: application/json" \
   -H "X-Admin-Token: SEU_TOKEN" \
-  -d '{"municipality": "Pelotas", "headline": "Interrupção no Centro", "body": "Equipes em campo; previsão de retorno às 18h.", "affected_customers": 1200, "severity": "critico"}'
+  -d '{"municipality": "Pelotas", "source": "CEEE Grupo Equatorial", "headline": "Interrupção no Centro", "body": "Equipes em campo; previsão de retorno às 18h.", "affected_customers": 1200, "severity": "critico"}'
 ```
 
 | Campo | Obrigatório | Observação |
 | --- | --- | --- |
 | `municipality` | sim | Município como cadastrado nas regiões; `Zona Sul`, `Geral` ou `Rio Grande do Sul` valem para todas as regiões. |
 | `headline`, `body` | sim | Título e texto do comunicado. |
-| `affected_customers` | não | Acima de **500**, o painel da região passa a "Interrupção de Energia Confirmada pela Concessionária". |
+| `source` | sim | Quem emitiu o comunicado (ex.: `CEEE Grupo Equatorial`, `Defesa Civil RS`), até 80 caracteres. Não há padrão: o CLIMAE não atribui comunicado a nenhum órgão por conta própria. |
+| `affected_customers` | não | Acima de **500**, o painel da região passa a "Interrupção de Energia Confirmada por {source}". |
 | `severity` | não | `informativo`, `alerta` (padrão) ou `critico`. |
 | `status` | não | `ativo` (padrão). Só boletins ativos das últimas **48 h** aparecem no painel. |
-| `source` | não | Padrão: `CEEE Grupo Equatorial`. |
 | `region_id` | não | Região específica (opcional; o painel filtra pelo município). |
 
 A data de publicação é sempre o momento do envio. Resposta `201` = publicado;
-`403` = token ausente ou errado; `400` = campo obrigatório faltando.
+`403` = token ausente ou errado; `400` = campo obrigatório faltando (inclusive `source`).
 
 ---
 

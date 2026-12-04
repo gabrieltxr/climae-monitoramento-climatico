@@ -88,8 +88,9 @@ def test_risk_and_alert_deduplication(client):
         assert Alert.query.count() == len(first_run)
 
 
-def test_traffic_impact_on_risk_assessment(client):
-    """Valida a integração dinâmica da telemetria de trânsito no cálculo de risco da região."""
+def test_corridor_condition_does_not_change_risk(client):
+    """A condição dos corredores é estimada da mesma previsão: não pode somar de novo no risco."""
+    from app.services.risk_engine import METHOD_VERSION
     with client.application.app_context():
         reg = Region.query.first()  # municipality = "Rio Grande"
         now = datetime.now(timezone.utc)
@@ -107,28 +108,57 @@ def test_traffic_impact_on_risk_assessment(client):
         db.session.commit()
 
         base_risk = calculate_region_risk(reg)
-        assert base_risk.factors["condicoes_complementares_25pct"]["eventos_transito_ativos"] == 0
-        assert base_risk.factors["condicoes_complementares_25pct"]["impacto_transito_pontos"] == 0.0
+        assert base_risk.method_version == METHOD_VERSION == "v0.3-dinamico"
+        comp = base_risk.factors["condicoes_complementares_25pct"]
+        assert "eventos_transito_ativos" not in comp and "impacto_transito_pontos" not in comp
 
-        # Adiciona intercorrência crítica no corredor ERS-734 de Rio Grande
-        traffic_ev = TrafficEvent(
-            highway="ERS-734 (Corredor Urbano-Litorâneo — Rio Grande ↔ Balneário Cassino)",
-            status="Alerta de Alagamento na Pista",
-            description="Lâmina d'água no trevo de acesso",
-            source="DAER-RS / CRBM",
-            reported_at=now,
-        )
-        db.session.add(traffic_ev)
+        # Corredor de Rio Grande em alerta (e um evento antigo ligado à região): nada muda.
+        db.session.add_all([
+            TrafficEvent(
+                highway="ERS-734 (Corredor Urbano-Litorâneo — Rio Grande ↔ Balneário Cassino)",
+                status="Alerta de Alagamento na Pista",
+                description="Chuva forte estimada",
+                source="Estimativa CLIMAE (previsão dos modelos)",
+                reported_at=now,
+            ),
+            TrafficEvent(region_id=reg.id, status="Crítico", description="legado", source="x", reported_at=now),
+        ])
         db.session.commit()
 
-        # Recalcula o risco: agora deve detectar o corredor afetado do município
         updated_risk = calculate_region_risk(reg)
-        comp = updated_risk.factors["condicoes_complementares_25pct"]
-        assert comp["eventos_transito_ativos"] == 1
-        assert comp["impacto_transito_pontos"] == 3.0
-        assert updated_risk.score > base_risk.score
-        # A intercorrência em rodovia também eleva o fator dinâmico de ativação da vulnerabilidade
-        assert updated_risk.factors["vulnerabilidade_historico_35pct"]["pontos"] > base_risk.factors["vulnerabilidade_historico_35pct"]["pontos"]
+        assert updated_risk.score == base_risk.score
+        assert updated_risk.factors == base_risk.factors
+
+
+def test_wind_gets_traffic_points_in_v03(client):
+    """Os 3 pts do trânsito foram para o vento: 70 km/h vale 21 pts, a categoria ainda chega a 25."""
+    with client.application.app_context():
+        reg = Region.query.first()
+        now = datetime.now(timezone.utc)
+        db.session.add(WeatherObservation(region_id=reg.id, observed_at=now, is_forecast=False,
+                                          precipitation_mm=0.0, wind_speed=70.0, humidity_percent=50.0,
+                                          source="Open-Meteo"))
+        db.session.commit()
+        comp = calculate_region_risk(reg, persist=False).factors["condicoes_complementares_25pct"]
+        assert comp["pontos"] == 21.0 and comp["maximo"] == 25
+
+
+def test_corridor_panel_is_labeled_as_estimate(client):
+    """Painel 04: fonte é a estimativa do CLIMAE, nunca PRF/Ecosul/DAER."""
+    from pathlib import Path
+    from app.collectors.traffic_collector import HIGHWAY_CORRIDORS, SOURCE_LABEL
+    from app.regions_catalog import REGIONS
+    data = client.get("/api/traffic").get_json()
+    assert len(data) == 7
+    assert {d["source"] for d in data} == {SOURCE_LABEL}
+    for d in data:
+        assert "PRF" not in d["description"] and "Ecosul" not in d["description"]
+    catalog = {r["city"] for r in REGIONS}
+    for corridor in HIGHWAY_CORRIDORS:
+        assert set(corridor["municipalities"]) <= catalog
+    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "PRF & Ecosul</span>" not in template
+    assert "Não é informe da PRF" in template
 
 
 def test_alerts_pagination_api(client):
@@ -407,10 +437,34 @@ def test_power_official_bulletins_api(client, monkeypatch):
         assert res_status.status_code == 200
         status_data = res_status.get_json()
         assert status_data["status"] == "official_outage"
-        assert "Concessionária" in status_data["label"]
+        assert status_data["label"] == "Interrupção de Energia Confirmada por CEEE Grupo Equatorial"
         assert status_data["official_bulletin"] is not None
         assert status_data["official_bulletin"]["affected_customers"] == 2400
         assert status_data["official_bulletin"]["severity"] == "critico"
+
+
+def test_bulletin_requires_source_and_label_uses_it(client, monkeypatch):
+    """Sem fonte o boletim é recusado; o rótulo de confirmação cita a fonte do próprio boletim."""
+    from app.models import PowerUtilityBulletin
+    from app.services import power_service
+    assert not hasattr(power_service, "seed_sample_bulletins_if_empty")
+    monkeypatch.setenv("ADMIN_API_TOKEN", "token-de-teste")
+    headers = {"X-Admin-Token": "token-de-teste"}
+    base = {"municipality": "Rio Grande", "headline": "Queda", "body": "Equipes em campo.",
+            "affected_customers": 900}
+    for bad in ({}, {"source": ""}, {"source": "   "}, {"source": 123}, {"source": "x" * 81}):
+        res = client.post("/api/power/bulletins", json={**base, **bad}, headers=headers)
+        assert res.status_code == 400, bad
+    with client.application.app_context():
+        assert PowerUtilityBulletin.query.count() == 0
+        rid = Region.query.first().id
+
+    res = client.post("/api/power/bulletins", json={**base, "source": "  Defesa Civil RS "}, headers=headers)
+    assert res.status_code == 201
+    assert res.get_json()["bulletin"]["source"] == "Defesa Civil RS"
+    status = client.get(f"/api/power/status/{rid}").get_json()
+    assert status["label"] == "Interrupção de Energia Confirmada por Defesa Civil RS"
+    assert "Concessionária" not in status["label"]
 
 
 
@@ -1395,8 +1449,10 @@ def test_weather_summary_batches_queries_and_picks_latest(client):
         db.session.add_all([
             WeatherObservation(region_id=r.id, observed_at=hour - timedelta(hours=2), is_forecast=False,
                                temperature_c=10.0, source="m"),
-            WeatherObservation(region_id=r.id, observed_at=hour - timedelta(hours=1), is_forecast=False,
-                               temperature_c=20.0 + idx, wind_direction=90.0, source="m"),
+            # Estimativa "atual" recente (dentro de CURRENT_OBS_MAX_AGE_MINUTES).
+            WeatherObservation(region_id=r.id,
+                               observed_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=20),
+                               is_forecast=False, temperature_c=20.0 + idx, wind_direction=90.0, source="m"),
             # Previsão vencida não entra; 30 horas futuras, só as 24 primeiras contam.
             WeatherObservation(region_id=r.id, observed_at=hour - timedelta(hours=1), is_forecast=True,
                                precipitation_mm=99.0, source="m"),
@@ -1439,7 +1495,7 @@ def test_weather_summary_batches_queries_and_picks_latest(client):
         assert row["observed_at"].endswith("+00:00")
     blank = by_id[empty.id]
     assert blank["temperature_c"] is None and blank["observed_at"] is None
-    assert blank["rain_next_24h_mm"] == 0
+    assert blank["rain_next_24h_mm"] is None and blank["rain_probability"] is None
     # Sem avaliação = sem dado, nunca "Baixo"/0.
     assert blank["risk_level"] is None and blank["risk_score"] is None
     assert blank["risk_assessed_at"] is None
@@ -2347,3 +2403,137 @@ def test_bdmep_daily_means_need_enough_hours_and_days():
     # Sem 4 dias (~86% dos dias): não entra.
     short = [h for h in hours if not 3 <= h[0].day <= 6]
     assert mod.monthly_summary(short)[(2025, 2)]["mean_max_temp_c"] is None
+
+
+# --- Estimativa "atual" com limite de idade (achado c) ---
+
+def _old_and_new_obs(region_id, minutes_ago, **values):
+    from datetime import timedelta
+    observed = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=minutes_ago)
+    return WeatherObservation(region_id=region_id, observed_at=observed, is_forecast=False,
+                              source="Estimativa atual do modelo (ECMWF + GFS + ICON)", **values)
+
+
+def test_stale_current_observation_makes_risk_inconclusive(client):
+    with client.application.app_context():
+        reg = Region.query.first()
+        # 12 dias atrás, com chuva forte: não pode virar risco "de agora".
+        db.session.add(_old_and_new_obs(reg.id, 12 * 24 * 60, precipitation_mm=30.0, wind_speed=80.0,
+                                        humidity_percent=99.0))
+        db.session.commit()
+        stale = calculate_region_risk(reg, persist=False)
+        assert stale.risk_level == "Inconclusivo" and stale.score is None
+
+        db.session.add(_old_and_new_obs(reg.id, 10, precipitation_mm=0.0, wind_speed=10.0, humidity_percent=60.0))
+        db.session.commit()
+        fresh = calculate_region_risk(reg, persist=False)
+        assert fresh.score is not None and not fresh.risk_level.startswith("Inconclusivo")
+
+
+def test_stale_current_is_ignored_but_forecast_still_counts(client):
+    from datetime import timedelta
+    with client.application.app_context():
+        reg = Region.query.first()
+        hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+        db.session.add(_old_and_new_obs(reg.id, 3 * 60, precipitation_mm=40.0, wind_speed=10.0,
+                                        humidity_percent=99.0))
+        for h in range(1, 4):
+            db.session.add(WeatherObservation(region_id=reg.id, observed_at=hour + timedelta(hours=h),
+                                              is_forecast=True, precipitation_mm=2.0, wind_speed=10.0,
+                                              rain_probability=50.0, source="m"))
+        db.session.commit()
+        risk = calculate_region_risk(reg, persist=False)
+        precip = risk.factors["precipitacao_40pct"]
+        assert precip["acumulado_previsto_24h_mm"] == 6.0          # só a previsão, sem os 40 mm velhos
+        assert risk.factors["condicoes_complementares_25pct"]["umidade_atual_pct"] == 0.0
+
+
+def test_weather_api_flags_stale_current(client):
+    with client.application.app_context():
+        reg = Region.query.first()
+        db.session.add(_old_and_new_obs(reg.id, 2 * 60, temperature_c=18.0))
+        db.session.commit()
+        rid = reg.id
+    cur = client.get(f"/api/weather/{rid}").get_json()["current"]
+    assert cur["temperature_c"] == 18.0 and cur["stale"] is True and cur["max_age_minutes"] == 60
+
+    with client.application.app_context():
+        db.session.add(_old_and_new_obs(rid, 5, temperature_c=21.0))
+        db.session.commit()
+    cur = client.get(f"/api/weather/{rid}").get_json()["current"]
+    assert cur["temperature_c"] == 21.0 and cur["stale"] is False
+
+
+def test_weather_summary_hides_stale_values(client):
+    with client.application.app_context():
+        reg = Region.query.first()
+        db.session.add(_old_and_new_obs(reg.id, 2 * 60, temperature_c=18.0, wind_speed=30.0,
+                                        precipitation_mm=5.0, humidity_percent=90.0))
+        db.session.commit()
+        rid = reg.id
+    row = next(r for r in client.get("/api/weather-summary?format=list").get_json() if r["region_id"] == rid)
+    assert row["stale"] is True and row["observed_at"] is not None
+    assert all(row[k] is None for k in ("temperature_c", "humidity_percent", "wind_speed",
+                                        "wind_speed_kmh", "precipitation_mm"))
+
+
+def test_corridors_without_recent_data_say_so(client):
+    from app.collectors.traffic_collector import NO_DATA_LABEL, update_highway_conditions
+    from app.models import TrafficEvent
+    from pathlib import Path
+    with client.application.app_context():
+        reg = Region.query.first()   # Rio Grande
+        db.session.add(_old_and_new_obs(reg.id, 12 * 24 * 60, precipitation_mm=30.0, wind_speed=80.0))
+        db.session.commit()
+        update_highway_conditions()
+        ers = TrafficEvent.query.filter(TrafficEvent.highway.like("ERS-734%")).one()
+        assert ers.status == NO_DATA_LABEL and "Sem estimativa" in ers.description
+
+        db.session.add(_old_and_new_obs(reg.id, 5, precipitation_mm=10.0, wind_speed=10.0))
+        db.session.commit()
+        update_highway_conditions()
+        ers = TrafficEvent.query.filter(TrafficEvent.highway.like("ERS-734%")).one()
+        assert ers.status == "Alerta de Alagamento na Pista"
+    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "status-nodata" in template and "Dados desatualizados" in template
+    # Risco Inconclusivo: cinza e com o motivo, não verde nem "Carregando...".
+    assert "Inconclusivo: cinza, nunca verde" in template and "f.warning ||" in template
+
+
+def test_traffic_panel_hides_old_evaluation_when_collection_stops(client):
+    """Corredores só são recalculados no ciclo: avaliação velha não pode sair como atual."""
+    from datetime import timedelta
+    from app.collectors.traffic_collector import NO_DATA_LABEL, SOURCE_LABEL
+    from app.models import TrafficEvent
+    now = datetime.now(timezone.utc)
+    with client.application.app_context():
+        TrafficEvent.query.delete()
+        db.session.add_all([
+            TrafficEvent(highway="Velha", status="Fluxo Normal", description="Sem retenções.",
+                         source="PRF / Ecosul + Telemetria CLIMAE", reported_at=now - timedelta(days=12)),
+            TrafficEvent(highway="Nova", status="Atenção na Pista", description="Chuva.",
+                         source=SOURCE_LABEL, reported_at=now - timedelta(minutes=5)),
+        ])
+        db.session.commit()
+    rows = {r["highway"]: r for r in client.get("/api/traffic").get_json()}
+    assert rows["Velha"]["status"] == NO_DATA_LABEL and rows["Velha"]["source"] == SOURCE_LABEL
+    assert "Sem retenções" not in rows["Velha"]["description"]
+    assert rows["Nova"]["status"] == "Atenção na Pista" and rows["Nova"]["description"] == "Chuva."
+
+
+def test_every_risk_level_fits_the_column(client):
+    """O SQLite ignora o tamanho do texto; o Postgres recusa a gravação."""
+    from app.models import RiskAssessment
+    from app.services.risk_engine import classify_score
+    limit = RiskAssessment.__table__.c.risk_level.type.length
+    levels = [classify_score(s, p) for s in (0, 25, 50, 75) for p in (False, True)]
+    with client.application.app_context():
+        levels.append(calculate_region_risk(Region.query.first(), persist=False).risk_level)  # sem dados
+    assert levels[-1] == "Inconclusivo"
+    assert all(len(level) <= limit for level in levels)
+
+
+def test_map_wind_without_data_is_not_zero():
+    from pathlib import Path
+    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "wind_speed ?? 0" not in template

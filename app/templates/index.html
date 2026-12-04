@@ -1095,6 +1095,11 @@
             color: #f87171;
             border: 1px solid rgba(239, 68, 68, 0.4);
         }
+        .status-nodata {
+            background: rgba(148, 163, 184, 0.16);
+            color: #94a3b8;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+        }
 
         /* Estilos do Módulo 07 - Inteligência Climática e Histórico Mensal */
         .card-full-width {
@@ -1311,7 +1316,7 @@
                     <div style="flex: 1; min-width: 220px;">
                         <div style="font-size: 0.7rem; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: 0.05em;">
                             <span>📢 Nota Oficial</span>
-                            <span id="powerOfficialSource" class="badge" style="background: rgba(14, 165, 233, 0.15); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.3); font-size: 0.62rem; padding: 1px 5px;">CEEE Grupo Equatorial</span>
+                            <span id="powerOfficialSource" class="badge" style="background: rgba(14, 165, 233, 0.15); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.3); font-size: 0.62rem; padding: 1px 5px;">--</span>
                         </div>
                         <div id="powerOfficialHeadline" style="font-size: 0.78rem; color: #f8fafc; font-weight: 600; margin-top: 3px; line-height: 1.35;">
                             --
@@ -1379,11 +1384,11 @@
             </div>
         </div>
 
-        <!-- 04. PAINEL DE TRÂNSITO (PRF & ECOSUL) -->
+        <!-- 04. CONDIÇÃO ESTIMADA DOS CORREDORES (previsão dos modelos; sem dado real de trânsito) -->
         <div class="card">
             <div class="card-header">
-                <h2>04. Situação das Rodovias</h2>
-                <span class="badge sev-baixa" id="trafficSourceStatus">PRF & Ecosul</span>
+                <h2>04. Rodovias — Condição Estimada</h2>
+                <span class="badge sev-baixa" id="trafficSourceStatus">Estimativa</span>
             </div>
 
             <!-- AVISO INTERATIVO DE NOVA ATUALIZAÇÃO (Oculto por padrão) -->
@@ -1392,9 +1397,9 @@
                 <span style="text-decoration: underline; font-weight: 600; color: #38bdf8;">Clique para atualizar</span>
             </div>
 
-            <div id="trafficCorridors" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.85rem;"></div>
+            <div id="trafficCorridors" style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.85rem;">Estimada pelo CLIMAE a partir da previsão de chuva e vento de cada trecho. Não é informe da PRF, Ecosul, DNIT ou DAER e não mostra trânsito real, bloqueios ou acidentes. Não entra no índice de risco.</div>
             <ul id="trafficList" style="list-style:none; padding:0; margin:0; display:flex; flex-direction:column; gap:0.65rem;">
-                <li style="color:var(--text-muted); padding: 0.5rem 0;">Consultando boletins dos corredores rodoviários...</li>
+                <li style="color:var(--text-muted); padding: 0.5rem 0;">Calculando a condição estimada dos corredores...</li>
             </ul>
         </div>
     </div>
@@ -1723,7 +1728,7 @@
                 <div style="padding: 0.75rem 0.85rem; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px;">
                     <div style="font-size: 0.72rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; margin-bottom: 4px;">Canais Oficiais de Atendimento:</div>
                     <div style="font-size: 0.74rem; color: #cbd5e1; line-height: 1.5;">
-                        • <strong>CEEE Grupo Equatorial:</strong> 0800 721 2333 | WhatsApp: (51) 3382-5500<br>
+                        • <strong>Concessionária de energia:</strong> use os canais indicados na conta de luz ou no site oficial<br>
                         • <strong>Defesa Civil Estadual:</strong> 199 | <strong>Bombeiros:</strong> 193
                     </div>
                 </div>
@@ -2052,7 +2057,7 @@
                     if (!items.length) return;
 
                     let sumLat = 0, sumLon = 0;
-                    let sumU = 0, sumV = 0, sumSpeed = 0, maxSpeed = 0;
+                    let sumU = 0, sumV = 0, sumSpeed = 0, maxSpeed = 0, validWindCount = 0;
                     let sumTemp = 0, validTempCount = 0, minTemp = Infinity, maxTemp = -Infinity;
                     let maxRiskLevel = 'Sem dado', maxRiskScore = null;
 
@@ -2061,13 +2066,16 @@
                         sumLon += it.longitude;
 
                         // Vento (vetorial)
-                        const s = it.wind_speed ?? 0;
-                        const dir = it.wind_direction ?? 0;
-                        sumSpeed += s;
-                        if (s > maxSpeed) maxSpeed = s;
-                        const rad = (dir * Math.PI) / 180;
-                        sumU += -s * Math.sin(rad);
-                        sumV += -s * Math.cos(rad);
+                        if (it.wind_speed !== null && it.wind_speed !== undefined) {
+                            const s = it.wind_speed;
+                            const dir = it.wind_direction ?? 0;
+                            validWindCount++;
+                            sumSpeed += s;
+                            if (s > maxSpeed) maxSpeed = s;
+                            const rad = (dir * Math.PI) / 180;
+                            sumU += -s * Math.sin(rad);
+                            sumV += -s * Math.cos(rad);
+                        }
 
                         // Temperatura
                         if (it.temperature_c !== null && it.temperature_c !== undefined) {
@@ -2169,11 +2177,24 @@
                         marker.addTo(markersLayer);
                     }
 
+                    // Vento sem dado recente: "--", nunca seta de 0 km/h
+                    else if (activeMapLayer === 'wind' && validWindCount === 0) {
+                        const icon = L.divIcon({ html: `<div class="thermal-dot-compact" title="${city}: vento sem dado recente">--</div>`, className: '', iconSize: [52, 22], iconAnchor: [26, 11] });
+                        const marker = L.marker([centerLat, centerLon], { icon });
+                        marker.bindTooltip(`<strong>${city}</strong><br>Vento: sem dado recente`, { className: 'leaflet-tooltip-climae', direction: 'top', offset: [0, -12] });
+                        marker.on('click', () => {
+                            document.getElementById('regionSelect').value = items[0].region_id;
+                            savePreferredRegion(items[0].region_id);
+                            onRegionChanged(items[0].region_id);
+                        });
+                        marker.addTo(markersLayer);
+                    }
+
                     // 2. MACROVETOR DE VENTO (Alternativa 1 - Padrão Windy: Círculos Minimalistas + Destaque na Selecionada + Tooltip)
                     else if (activeMapLayer === 'wind') {
-                        const avgSpeed = sumSpeed / count;
-                        const avgU = sumU / count;
-                        const avgV = sumV / count;
+                        const avgSpeed = sumSpeed / validWindCount;
+                        const avgU = sumU / validWindCount;
+                        const avgV = sumV / validWindCount;
                         const fromDeg = (Math.atan2(-avgU, -avgV) * (180 / Math.PI) + 360) % 360;
                         const blowToDeg = (fromDeg + 180) % 360;
                         const cardinalFrom = degreesToCardinal(fromDeg);
@@ -2458,9 +2479,16 @@
                     }
                 }
 
+                // Vento sem dado recente: "--", nunca seta de 0 km/h
+                else if (activeMapLayer === 'wind' && (item.wind_speed === null || item.wind_speed === undefined)) {
+                    const icon = L.divIcon({ html: `<div class="thermal-dot-compact" title="${item.name}: vento sem dado recente">--</div>`, className: '', iconSize: [52, 22], iconAnchor: [26, 11] });
+                    marker = L.marker([item.latitude, item.longitude], { icon });
+                    marker.bindTooltip(`<strong>${item.name}</strong> (${item.municipality})<br>Vento: sem dado recente`, { className: 'leaflet-tooltip-climae', direction: 'top', offset: [0, -12] });
+                }
+
                 // --- 2. VENTO LOCAL (Revelação adaptativa das setas e nomes) ---
                 else if (activeMapLayer === 'wind') {
-                    const speed = item.wind_speed ?? 0;
+                    const speed = item.wind_speed;
                     const fromDeg = item.wind_direction ?? 0;
                     const blowToDeg = (fromDeg + 180) % 360;
                     const cardinalFrom = degreesToCardinal(fromDeg);
@@ -2588,7 +2616,7 @@
                             <strong style="color: #38bdf8; font-size: 0.92rem;">${item.municipality} (${item.name})</strong><br>
                             🌡️ Temp: <strong>${item.temperature_c ?? '--'} °C</strong> | 💧 Umid: <strong>${item.humidity_percent ?? '--'}%</strong><br>
                             💨 Vento: <strong>${item.wind_speed ?? '--'} km/h</strong> (Origem: ${cardinal} / ${item.wind_direction ?? '--'}°)<br>
-                            🌧️ Chuva 24h: <strong>${item.rain_next_24h_mm} mm</strong><br>
+                            🌧️ Chuva 24h: <strong>${item.rain_next_24h_mm ?? '--'} mm</strong><br>
                             ⚠️ Risco: <strong style="color: ${getRiskColor(item.risk_level)};">${item.risk_level} (${item.risk_score ?? '--'})</strong>
                         </div>
                     `);
@@ -2637,8 +2665,11 @@
                 document.getElementById('valWind').innerHTML = `${cur.wind_speed_kmh ?? '--'}<span class="metric-unit">km/h</span>`;
                 document.getElementById('valPrecip').innerHTML = `${cur.precipitation_mm ?? '--'}<span class="metric-unit">mm</span>`;
                 document.getElementById('valProb').innerHTML = `${cur.rain_probability ?? '--'}<span class="metric-unit">%</span>`;
-                document.getElementById('weatherMeta').innerText =
-                    `Fonte: ${cur.source} • Atualizado: ${formatBRT(cur.observed_at)} (Horário de Brasília • Ciclo: 15 min)`;
+                document.getElementById('weatherMeta').innerText = cur.stale
+                    ? `⚠️ Dados desatualizados: última estimativa em ${formatBRT(cur.observed_at)} (mais de ${cur.max_age_minutes} min). ` +
+                      `A coleta não está rodando; os valores abaixo não descrevem o agora. Fonte: ${cur.source}`
+                    : `Fonte: ${cur.source} • Atualizado: ${formatBRT(cur.observed_at)} (Horário de Brasília • Ciclo: 15 min)`;
+                document.getElementById('weatherMeta').style.color = cur.stale ? '#fbbf24' : '';
             }
 
             const stationEl = document.getElementById('stationMeta');
@@ -2787,7 +2818,8 @@
 
             const badge = document.getElementById('riskBadge');
             badge.innerText = data.risk_level;
-            if (data.score >= 75) badge.style.color = '#fca5a5';
+            if (data.score === null || data.score === undefined) badge.style.color = '#94a3b8';  // Inconclusivo: cinza, nunca verde
+            else if (data.score >= 75) badge.style.color = '#fca5a5';
             else if (data.score >= 50) badge.style.color = '#fcd34d';
             else if (data.score >= 25) badge.style.color = '#7dd3fc';
             else badge.style.color = '#6ee7b7';
@@ -2821,6 +2853,10 @@
                         <div class="factor-bar-bg"><div class="factor-bar-fill" style="width:${p3}%"></div></div>
                     </div>
                 `;
+            } else {
+                // Inconclusivo: sem composição, mostra o motivo (texto do servidor, sem HTML).
+                document.getElementById('riskFactorsList').textContent =
+                    f.warning || 'Sem dados suficientes para calcular a composição do risco.';
             }
         }
 
@@ -2858,14 +2894,16 @@
             ul.innerHTML = items.map(t => {
                 const st = (t.status || '').toLowerCase();
                 let pillClass = 'status-ok';
-                if (st.includes('crític') || st.includes('suspensão') || st.includes('severo') || st.includes('alerta de alagamento')) {
+                if (st.includes('sem dado')) {
+                    pillClass = 'status-nodata';
+                } else if (st.includes('crític') || st.includes('suspensão') || st.includes('severo') || st.includes('alerta de alagamento')) {
                     pillClass = 'status-crit';
                 } else if (st.includes('atenção') || st.includes('restrição') || st.includes('lento')) {
                     pillClass = 'status-warn';
                 }
 
                 const highwayName = t.highway || t.event_type || 'Rodovia';
-                const sourceName = t.source || 'Telemetria CLIMAE';
+                const sourceName = t.source || 'Estimativa CLIMAE (previsão dos modelos)';
                 const timeVal = t.reported_at || t.updated_at || '';
 
                 return `
@@ -3519,8 +3557,9 @@
                 badge.style.background = 'rgba(239, 68, 68, 0.2)';
                 badge.style.color = '#fca5a5';
                 badge.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-                badge.innerText = 'Interrupção Confirmada (CEEE)';
-                desc.innerText = data.official_bulletin?.headline || 'Interrupção de energia confirmada pela concessionária.';
+                const bulletinSource = data.official_bulletin?.source || 'fonte não informada';
+                badge.innerText = `Interrupção Confirmada (${bulletinSource})`;
+                desc.innerText = data.official_bulletin?.headline || `Interrupção de energia confirmada por ${bulletinSource}.`;
             } else if (data.status === 'outage_reported') {
                 dot.style.background = '#ef4444';
                 dot.style.boxShadow = '0 0 10px rgba(239, 68, 68, 0.6)';
@@ -3637,7 +3676,7 @@
             const affBox = document.getElementById('bulletinModalAffectedBox');
             const affEl = document.getElementById('bulletinModalAffected');
 
-            if (srcEl) srcEl.innerText = b.source || 'Concessionária';
+            if (srcEl) srcEl.innerText = b.source || 'Fonte não informada';
             if (sevEl) {
                 sevEl.innerText = (b.severity || 'alerta').toUpperCase();
                 sevEl.style.background = b.severity === 'critico' ? 'rgba(239, 68, 68, 0.25)' : (b.severity === 'alerta' ? 'rgba(234, 179, 8, 0.2)' : 'rgba(14, 165, 233, 0.2)');
