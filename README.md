@@ -204,6 +204,20 @@ O esquema é versionado com Flask-Migrate (Alembic), na pasta `migrations/`.
 * **Postgres:** defina `DATABASE_URL=postgresql://...`. Para rodar os testes nele, use `TEST_DATABASE_URL=postgresql+psycopg2://...`
   apontando para um banco **vazio e descartável** (os testes apagam as tabelas). O CI roda nos dois bancos.
 
+### Coleta por HTTP (Vercel)
+
+Sem processo permanente, o `vercel.json` agenda duas chamadas, atendidas pelo `wsgi.py`:
+
+* `POST /api/cron/collect` (a cada 15 min): tempo, rodovias, INMET, risco e alertas.
+* `POST /api/cron/daily` (1x por dia): purga e consolidação mensal.
+
+As duas exigem `Authorization: Bearer <CRON_SECRET>` e ignoram chamadas repetidas em menos de
+5 minutos. Variáveis obrigatórias: `SECRET_KEY`, `DATABASE_URL` (Postgres) e `CRON_SECRET`. As
+migrations não rodam sozinhas ali: aplique com `flask --app wsgi db upgrade` apontando para o
+banco. Não use junto com o agendador local no mesmo banco.
+Os agendamentos também rodam nos endereços de teste (preview): defina o `CRON_SECRET` só em
+Production, para eles não gravarem no banco.
+
 ### Publicar boletins oficiais de energia
 
 Ainda não há tela para isso (prevista para a reconstrução do frontend); a publicação é

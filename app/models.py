@@ -375,6 +375,14 @@ class OfficialWarning(db.Model):
         return f"https://avisos.inmet.gov.br/{self.inmet_id}"
 
 
+class JobRun(db.Model):
+    """Início da última execução de cada tarefa de /api/cron/* (evita execuções simultâneas)."""
+    __tablename__ = 'job_runs'
+
+    name = db.Column(db.String(30), primary_key=True)
+    started_at = db.Column(UTCDateTime(), nullable=False)
+
+
 class OfficialForecast(db.Model):
     """
     Previsão oficial do INMET por município (apiprevmet3.inmet.gov.br/previsao/{geocode}).

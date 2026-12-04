@@ -7,6 +7,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from app.config import Config, BASE_DIR
 from app.models import db
+from app.routes.cron import cron_bp
 from app.routes.main import main_bp
 
 migrate = Migrate()
@@ -30,7 +31,8 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 
 def create_app(config_class=Config):
-    app = Flask(__name__)
+    # Estáticos em public/static: o Vercel serve public/ direto pela CDN, no mesmo endereço /static/.
+    app = Flask(__name__, static_folder=str(BASE_DIR / "public" / "static"), static_url_path="/static")
     app.config.from_object(config_class)
 
     db.init_app(app)
@@ -39,6 +41,7 @@ def create_app(config_class=Config):
     migrate.init_app(app, db, directory=str(MIGRATIONS_DIR), render_as_batch=True)
 
     app.register_blueprint(main_bp)
+    app.register_blueprint(cron_bp)
 
     # Só confia em X-Forwarded-For quando há proxy reverso declarado (ex.: Nginx = 1).
     trusted_proxies = int(os.getenv("TRUSTED_PROXY_COUNT", "0") or 0)
