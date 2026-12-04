@@ -216,8 +216,8 @@ As duas exigem `Authorization: Bearer <CRON_SECRET>` e ignoram chamadas repetida
 5 minutos. Variáveis obrigatórias: `SECRET_KEY`, `DATABASE_URL` (Postgres) e `CRON_SECRET`. As
 migrations não rodam sozinhas ali: aplique com `flask --app wsgi db upgrade` apontando para o
 banco. Não use junto com o agendador local no mesmo banco.
-Os agendamentos também rodam nos endereços de teste (preview): defina o `CRON_SECRET` só em
-Production, para eles não gravarem no banco.
+Nos endereços de teste (preview) os agendamentos nascem desativados. Mesmo assim, defina o
+`CRON_SECRET` só em Production, para um teste nunca gravar no banco.
 
 ### Publicar boletins oficiais de energia
 
