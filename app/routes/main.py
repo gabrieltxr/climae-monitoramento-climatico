@@ -2,6 +2,7 @@ import hmac
 import os
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, current_app, render_template, jsonify, request
+from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment, Alert, TrafficEvent, MonthlyClimateSummary
 from app.services.risk_engine import calculate_region_risk
 from app.services.current_conditions import (
@@ -16,6 +17,22 @@ from app.services.inmet_normals import get_region_inmet_normal
 main_bp = Blueprint('main', __name__)
 
 MAX_PER_PAGE = 50
+
+# Tempo que o CDN (Vercel) reaproveita uma resposta sem chamar o app nem acordar o banco. Os
+# dados só mudam a cada coleta (30 min).
+CDN_CACHE_SECONDS = 300
+
+
+@main_bp.after_request
+def cache_public_reads(response):
+    """Só leituras iguais para todos: /api/power/* depende do visitante e fica de fora."""
+    if request.method in ("GET", "HEAD") and response.status_code == 200 and not request.path.startswith("/api/power/"):
+        # max-age=0: o navegador sempre pergunta; só o CDN guarda.
+        response.headers["Cache-Control"] = f"public, max-age=0, s-maxage={CDN_CACHE_SECONDS}"
+    else:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 @main_bp.route('/')
 def index():
@@ -145,6 +162,7 @@ def get_weather_summary():
     forecasts_by_region = {}
     upcoming = (
         WeatherObservation.query
+        .options(load_only(WeatherObservation.region_id, WeatherObservation.precipitation_mm, WeatherObservation.rain_probability))
         .filter(
             WeatherObservation.is_forecast == True,
             WeatherObservation.observed_at >= now_utc_hour.replace(tzinfo=None),

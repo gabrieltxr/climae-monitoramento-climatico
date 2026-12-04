@@ -179,6 +179,7 @@ Acesse a aplicação no navegador em: **`http://127.0.0.1:5000`**
 * `scripts/seed_regions.py`: Cria/atualiza o esquema do banco (migrations) e cadastra ou atualiza as 56 regiões.
 * `scripts/seed_occurrences.py`: Insere a base histórica de ocorrências documentadas.
 * `scripts/collect_weather.py`: Executa um ciclo manual de coleta meteorológica e avaliação de risco.
+* `scripts/copy_to_postgres.py`: Copia o banco SQLite local para um Postgres vazio (ex.: Neon).
 * `scripts/run_scheduler.py`: Executa só o agendador (coleta, purga e consolidação mensal) em processo próprio, para uso com servidor WSGI.
 * `scripts/sync_climate_history.py`: Audita a integridade do banco e sincroniza a climatologia ERA5 das 56 regiões.
 * `scripts/seed_monthly_climate.py`: Rotina avançada de carga direta da API ERA5 Open-Meteo.

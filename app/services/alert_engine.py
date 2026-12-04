@@ -3,6 +3,7 @@ import os
 import smtplib
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, Alert
 from app.services.risk_engine import calculate_region_risk
 from app.collectors.inmet import get_region_station_summary
@@ -82,6 +83,7 @@ def evaluate_region_alerts(region: Region) -> list[Alert]:
     # 1. Previsões futuras (próximas 24h)
     forecasts = (
         WeatherObservation.query
+        .options(load_only(WeatherObservation.observed_at, WeatherObservation.precipitation_mm, WeatherObservation.wind_speed))
         .filter(
             WeatherObservation.region_id == region.id,
             WeatherObservation.is_forecast == True,
@@ -96,6 +98,7 @@ def evaluate_region_alerts(region: Region) -> list[Alert]:
     #    horas recuperadas pós-desligamento)
     recent_observed = (
         WeatherObservation.query
+        .options(load_only(WeatherObservation.observed_at, WeatherObservation.precipitation_mm, WeatherObservation.wind_speed))
         .filter(
             WeatherObservation.region_id == region.id,
             WeatherObservation.is_forecast == False,
