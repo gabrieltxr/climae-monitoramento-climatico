@@ -1,7 +1,34 @@
 from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy.types import TypeDecorator
 
 db = SQLAlchemy()
+
+
+class UTCDateTime(TypeDecorator):
+    """
+    Data e hora em UTC, igual no SQLite e no Postgres: grava em UTC (valor sem fuso já é UTC)
+    e sempre devolve sem fuso. Sem isto, o SQLite devolve datas sem fuso e o Postgres com
+    fuso, e comparar as duas é TypeError; além disso, o Postgres interpretaria uma data sem
+    fuso no fuso da conexão.
+    """
+    impl = db.DateTime
+    cache_ok = True
+
+    def __init__(self, timezone: bool = True):
+        super().__init__(timezone=timezone)
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        value = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return value if self.impl.timezone else value.replace(tzinfo=None)
+
+    def process_result_value(self, value, dialect):
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
 
 class Region(db.Model):
     __tablename__ = 'regions'
@@ -36,8 +63,8 @@ class WeatherObservation(db.Model):
     __tablename__ = 'weather_observations'
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False)
-    observed_at = db.Column(db.DateTime(timezone=True), nullable=False) # Sempre em UTC
-    collected_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    observed_at = db.Column(UTCDateTime(), nullable=False) # Sempre em UTC
+    collected_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     is_forecast = db.Column(db.Boolean, default=False, nullable=False)  # Diferencia observado vs previsto
     temperature_c = db.Column(db.Float, nullable=True)
     humidity_percent = db.Column(db.Float, nullable=True)
@@ -45,7 +72,7 @@ class WeatherObservation(db.Model):
     rain_probability = db.Column(db.Float, nullable=True)
     wind_speed = db.Column(db.Float, nullable=True)
     wind_direction = db.Column(db.Float, nullable=True)  # <-- NOVO (v0.2): Direção em graus (0-360)
-    source = db.Column(db.String(50), nullable=False)                   # Ex: "Open-Meteo"
+    source = db.Column(db.String(120), nullable=False)                  # Ex: "Estimativa atual do modelo (...)"
 
     __table_args__ = (
         db.Index('ix_weather_obs_lookup', 'region_id', 'is_forecast', 'observed_at'),
@@ -57,7 +84,7 @@ class Occurrence(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False)
     event_type = db.Column(db.String(50), nullable=False)               # Ex: "Alagamento", "Vendaval"
-    occurred_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    occurred_at = db.Column(UTCDateTime(), nullable=False)
     severity = db.Column(db.String(30), nullable=True)
     description = db.Column(db.Text, nullable=True)
     source = db.Column(db.String(100), nullable=False)                  # Ex: "Defesa Civil", "S2iD"
@@ -74,13 +101,13 @@ class TrafficEvent(db.Model):
     status = db.Column(db.String(50), nullable=False)                   # Normal, Atenção, Alerta, etc.
     description = db.Column(db.Text, nullable=True)                     # Detalhamento da pista / tráfego
     source = db.Column(db.String(100), nullable=False)                  # Ex: "Estimativa CLIMAE (previsão dos modelos)"
-    reported_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    reported_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
 
     # Campos de compatibilidade para consultas legadas
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=True)
     event_type = db.Column(db.String(100), nullable=True)
-    occurred_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    source_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    occurred_at = db.Column(UTCDateTime(), nullable=True)
+    source_updated_at = db.Column(UTCDateTime(), nullable=True)
 
     def to_dict(self):
         return {
@@ -98,7 +125,7 @@ class RiskAssessment(db.Model):
     __tablename__ = 'risk_assessments'
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False)
-    assessed_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    assessed_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     risk_level = db.Column(db.String(30), nullable=False)               # Baixo, Moderado, Alto, Muito alto, Inconclusivo
     score = db.Column(db.Float, nullable=True)                          # 0 a 100
     factors = db.Column(db.JSON, nullable=True)                         # Pesos e justificativas em JSON
@@ -113,7 +140,7 @@ class Alert(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False)
     triggered_rule = db.Column(db.String(100), nullable=False)
-    created_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     channel = db.Column(db.String(30), nullable=False)                  # Ex: "email", "dashboard"
     status = db.Column(db.String(30), nullable=False)                   # Ex: "enviado", "pendente", "erro"
     dedup_key = db.Column(db.String(120), unique=True, nullable=False)  # Evita alertas duplicados
@@ -160,7 +187,7 @@ class MonthlyClimateSummary(db.Model):
     max_wind_kmh = db.Column(db.Float, nullable=True)          # Pico de vento no mês (km/h)
     source = db.Column(db.String(80), default='Open-Meteo ERA5 Reanalysis')
     updated_at = db.Column(
-        db.DateTime,
+        UTCDateTime(timezone=False),
         default=lambda: datetime.now(timezone.utc),
         nullable=False
     )
@@ -179,7 +206,7 @@ class PowerOutageReport(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False, index=True)
-    reported_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    reported_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
     reporter_hash = db.Column(db.String(64), nullable=False, index=True)
     comment = db.Column(db.String(140), nullable=True)
     is_active = db.Column(db.Boolean, default=True, index=True)
@@ -199,7 +226,7 @@ class PowerRestorationReport(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     region_id = db.Column(db.Integer, db.ForeignKey('regions.id'), nullable=False, index=True)
-    restored_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    restored_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
     reporter_hash = db.Column(db.String(64), nullable=False, index=True)
     comment = db.Column(db.String(140), nullable=True)
 
@@ -227,7 +254,7 @@ class PowerGridProbe(db.Model):
     provider_name = db.Column(db.String(50), nullable=False) # Ex: "Claro", "Vivo", "Oi", "RNP/Acadêmica"
     is_up = db.Column(db.Boolean, default=True, index=True)
     latency_ms = db.Column(db.Integer, nullable=True)
-    last_checked_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    last_checked_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     region = db.relationship('Region', backref='probes', lazy=True)
 
@@ -265,7 +292,7 @@ class PowerUtilityBulletin(db.Model):
     affected_customers = db.Column(db.Integer, nullable=True)
     severity = db.Column(db.String(30), default="alerta")           # informativo, alerta, critico
     status = db.Column(db.String(30), default="ativo", index=True)  # ativo, normalizado
-    published_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    published_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     def to_dict(self):
         return {
@@ -294,8 +321,8 @@ class StationObservation(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     station_code = db.Column(db.String(10), nullable=False)             # Ex: "A887"
-    observed_at = db.Column(db.DateTime(timezone=True), nullable=False) # Fim da hora medida, em UTC
-    collected_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    observed_at = db.Column(UTCDateTime(), nullable=False) # Fim da hora medida, em UTC
+    collected_at = db.Column(UTCDateTime(), default=lambda: datetime.now(timezone.utc))
     temperature_c = db.Column(db.Float, nullable=True)
     humidity_percent = db.Column(db.Float, nullable=True)
     precipitation_mm = db.Column(db.Float, nullable=True)               # Chuva acumulada na hora
@@ -327,16 +354,16 @@ class OfficialWarning(db.Model):
     severity = db.Column(db.String(50), nullable=False)                 # Ex: "Perigo Potencial"
     severity_level = db.Column(db.Integer, nullable=True)               # "id_severidade"
     color = db.Column(db.String(10), nullable=True)                     # Ex: "#FFFE00"
-    starts_at = db.Column(db.DateTime(timezone=True), nullable=False)
-    ends_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    starts_at = db.Column(UTCDateTime(), nullable=False)
+    ends_at = db.Column(UTCDateTime(), nullable=False)
     geocodes = db.Column(db.Text, nullable=False)                       # Só os monitorados, separados por vírgula
     risks = db.Column(db.Text, nullable=True)
     instructions = db.Column(db.Text, nullable=True)
-    first_seen_at = db.Column(db.DateTime(timezone=True), nullable=False)
-    last_seen_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    first_seen_at = db.Column(UTCDateTime(), nullable=False)
+    last_seen_at = db.Column(UTCDateTime(), nullable=False)
     # Saiu da lista de ativos antes do fim (cancelado ou substituído por nova versão).
-    withdrawn_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    notified_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    withdrawn_at = db.Column(UTCDateTime(), nullable=True)
+    notified_at = db.Column(UTCDateTime(), nullable=True)
     notification_status = db.Column(db.String(30), nullable=True)
 
     __table_args__ = (
@@ -369,7 +396,7 @@ class OfficialForecast(db.Model):
     wind_direction = db.Column(db.String(10), nullable=True)            # Ex: "NE-E"
     wind_intensity = db.Column(db.String(30), nullable=True)            # Ex: "Fracos"
     icon_code = db.Column(db.String(10), nullable=True)                 # "cod_icone" (o ícone base64 é descartado)
-    fetched_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    fetched_at = db.Column(UTCDateTime(), nullable=False)
 
     __table_args__ = (
         db.UniqueConstraint('geocode', 'forecast_date', 'period', name='uq_official_forecast_geocode_date_period'),

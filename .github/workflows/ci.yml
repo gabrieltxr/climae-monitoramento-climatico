@@ -18,6 +18,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: teste
+          POSTGRES_DB: teste
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - uses: actions/checkout@v7
 
@@ -32,9 +42,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Rodar testes
+      - name: Rodar testes (SQLite)
         # Os testes usam SQLite em memória e não dependem de .env.
         # O agendador nunca sobe nos testes (TESTING=True / sem run.py).
         env:
           DISABLE_SCHEDULER: "1"
+        run: python -m pytest -q
+
+      - name: Rodar testes (Postgres)
+        env:
+          DISABLE_SCHEDULER: "1"
+          TEST_DATABASE_URL: postgresql+psycopg2://postgres:teste@localhost:5432/teste
         run: python -m pytest -q

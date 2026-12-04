@@ -1,3 +1,4 @@
+import os
 import pytest
 from datetime import datetime, timezone
 from app import create_app
@@ -6,9 +7,13 @@ from app.services.risk_engine import calculate_region_risk
 from app.services.alert_engine import evaluate_region_alerts
 
 
+# SQLite em memória por padrão; o CI roda a mesma suíte também no Postgres.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
+
+
 class TestConfig:
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+    SQLALCHEMY_DATABASE_URI = TEST_DATABASE_URL
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
 
@@ -511,7 +516,7 @@ def test_weather_api_has_no_stale_forecast_fallback(client):
 
 
 class _NoTestingConfig:
-    SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+    SQLALCHEMY_DATABASE_URI = TEST_DATABASE_URL
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
 
@@ -1675,7 +1680,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
         cols = {c["name"] for c in inspect(db.engine).get_columns("monthly_climate_summaries")}
         assert later_columns <= cols
         with db.engine.connect() as conn:
-            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0005_daily_temp_means"
+            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0006_weather_source_120"
         assert _schema_diffs() == []
         db.session.remove()
         db.engine.dispose()
@@ -1698,6 +1703,7 @@ def test_carto_key_comes_from_config_not_from_template():
         with app.app_context():
             db.create_all()
             html = app.test_client().get("/").get_data(as_text=True)
+            db.session.remove()
             db.drop_all()
         assert expected in html
 
@@ -2537,3 +2543,52 @@ def test_map_wind_without_data_is_not_zero():
     from pathlib import Path
     template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
     assert "wind_speed ?? 0" not in template
+
+
+# --- SQLite e Postgres ---
+
+@pytest.mark.skipif(not TEST_DATABASE_URL.startswith("postgresql"), reason="só com TEST_DATABASE_URL do Postgres")
+def test_migrations_build_exactly_the_models_on_postgres():
+    from sqlalchemy import text
+    from app.db_schema import ensure_schema
+
+    def drop_everything():
+        db.session.remove()
+        db.drop_all()
+        with db.engine.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+    with create_app(TestConfig).app_context():
+        drop_everything()
+        try:
+            assert ensure_schema() == "criado"
+            assert _schema_diffs() == []
+        finally:
+            drop_everything()
+
+
+def test_datetimes_are_stored_in_utc_and_read_naive(client):
+    """O mesmo instante, com fuso, em outro fuso ou já em UTC sem fuso, volta igual nos dois bancos."""
+    from datetime import timedelta
+    utc = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    same_instant = [utc, utc.astimezone(timezone(timedelta(hours=-3))), utc.replace(tzinfo=None)]
+    with client.application.app_context():
+        rid = Region.query.first().id
+        db.session.add_all([
+            WeatherObservation(region_id=rid, observed_at=dt, is_forecast=False, source="t") for dt in same_instant
+        ])
+        db.session.commit()
+        for dt in same_instant:
+            rows = WeatherObservation.query.filter_by(observed_at=dt).all()
+            assert [r.observed_at for r in rows] == [datetime(2026, 12, 4, 12, 0)] * 3
+
+
+@pytest.mark.parametrize("prefix", ["postgres://", "postgresql://"])
+def test_postgres_url_is_normalized(prefix):
+    import subprocess
+    import sys
+    code = ("from app.config import Config as C; "
+            "print(C.SQLALCHEMY_DATABASE_URI, C.SQLALCHEMY_ENGINE_OPTIONS['pool_pre_ping'])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                         env={**os.environ, "DATABASE_URL": prefix + "u:s@host/db"})
+    assert out.stdout.split() == ["postgresql+psycopg2://u:s@host/db", "True"]
