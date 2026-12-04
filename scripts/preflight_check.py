@@ -54,14 +54,6 @@ ENDPOINTS_TO_CHECK = [
         "expected_key": "daily",
         "interval_days": 30,  # Validado no máximo 1 vez a cada 30 dias (mensal) para evitar sobrecarga de requisições
     },
-    {
-        "name": "GeoIP (ipapi.co — Localização Automática)",
-        "url": "https://ipapi.co/json/",
-        "params": {},
-        "critical": False,  # Possui fallback nativo no navegador
-        "expected_key": "latitude",
-        "interval_days": 0,  # Validado em todo início de servidor
-    },
 ]
 
 

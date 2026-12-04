@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 from app.models import db, WeatherObservation, RiskAssessment, StationObservation, OfficialWarning
+from app.services.power_service import prune_rate_limit_hits
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ def prune_expired_data(forecast_retention_hours: int = 24, risk_retention_days: 
         deleted_risk = prune_old_risk_assessments(risk_retention_days)
         deleted_station = prune_old_station_observations()
         deleted_warnings = prune_old_official_warnings()
+        prune_rate_limit_hits()
         return {
             "deleted_station_observations": deleted_station,
             "deleted_official_warnings": deleted_warnings,

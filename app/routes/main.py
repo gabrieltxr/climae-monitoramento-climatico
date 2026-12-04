@@ -253,8 +253,8 @@ def api_occurrences():
         })
     return jsonify(result)
 
-# Dois ciclos de coleta (15 min): avaliação mais velha que isso indica agendador parado.
-RISK_MAX_AGE_MINUTES = int(os.getenv("RISK_MAX_AGE_MINUTES", "30"))
+# Mesma folga de CURRENT_OBS_MAX_AGE_MINUTES: avaliação mais velha que isso indica coleta parada.
+RISK_MAX_AGE_MINUTES = int(os.getenv("RISK_MAX_AGE_MINUTES", "90"))
 
 
 def _is_older_than(dt, minutes: int) -> bool:
@@ -526,8 +526,8 @@ def limit_public_power_posts():
         return None
     if request.path == "/api/power/bulletins":
         return None
-    from app.services.power_service import generate_ip_key, get_power_post_limiter
-    allowed, remaining = get_power_post_limiter().try_acquire(generate_ip_key(request), "power-post")
+    from app.services.power_service import generate_ip_key, power_post_limiter
+    allowed, remaining = power_post_limiter.try_acquire(generate_ip_key(request), "power-post")
     if allowed:
         return None
     return jsonify({

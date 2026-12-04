@@ -21,7 +21,7 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 * **Consenso Multi-Modelo:** Coleta sincronizada dos modelos **Best Match**, **ECMWF IFS 0.25°** e **GFS Seamless** via Open-Meteo API.
 * **Métricas Principais:** Temperatura, sensação térmica, umidade relativa, pressão, ponto de orvalho, velocidade e direção do vento (10m), precipitação acumulada e probabilidade de chuva.
 * **Tendência Horária:** Gráficos interativos para projeção das próximas 24 horas.
-* **Atualização Automática:** Motor em segundo plano (APScheduler) a cada 15 minutos com tolerância a falhas.
+* **Atualização Automática:** Motor em segundo plano (APScheduler) a cada 30 minutos com tolerância a falhas.
 
 ### 02. Mapa Geoespacial Interativo & Despoluído
 * **Visualização Cartográfica:** Leaflet com base de alta visibilidade CartoDB Dark Matter.
@@ -43,7 +43,7 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
   * **Condições Complementares (25% / máx. 25 pts):** Pico de vento (até 21 pts) e umidade relativa crítica (até 4 pts).
 * **Sem trânsito no cálculo (desde a `v0.3`):** a condição dos corredores (painel 04) é estimada a partir da mesma previsão de chuva e vento; somá-la contava o clima duas vezes. Avaliações gravadas antes guardam `v0.2-dinamico` em `method_version`.
 * **Faixas de Severidade:** `0–24` Baixo | `25–49` Moderado | `50–74` Alto | `75–100` Muito Alto.
-* **Dados velhos não viram "Baixo":** a estimativa "atual" só entra se tiver até `CURRENT_OBS_MAX_AGE_MINUTES` (padrão 60, no `.env`). Com a coleta parada e sem previsão para as próximas horas, o risco fica `Inconclusivo`. O mapa mostra "--", o painel 01 avisa "Dados desatualizados" e os corredores do painel 04 ficam "Sem dado recente" quando a última avaliação passa desse limite.
+* **Dados velhos não viram "Baixo":** a estimativa "atual" só entra se tiver até `CURRENT_OBS_MAX_AGE_MINUTES` (padrão 90, no `.env`). Com a coleta parada e sem previsão para as próximas horas, o risco fica `Inconclusivo`. O mapa mostra "--", o painel 01 avisa "Dados desatualizados" e os corredores do painel 04 ficam "Sem dado recente" quando a última avaliação passa desse limite.
 
 ### 04. Rodovias — Condição Estimada
 * **Não é dado de trânsito:** nenhuma informação vem da PRF, Ecosul, DNIT, DAER ou da travessia. Para cada corredor, o CLIMAE compara a chuva (última hora e próximas 24h) e o vento previstos nos municípios atravessados com limiares próprios do trecho, e descreve o que a previsão indica (chuva na pista, alagamento, vento na balsa, neblina).
@@ -208,7 +208,7 @@ O esquema é versionado com Flask-Migrate (Alembic), na pasta `migrations/`.
 
 Sem processo permanente, o `vercel.json` agenda duas chamadas, atendidas pelo `wsgi.py`:
 
-* `POST /api/cron/collect` (a cada 15 min): tempo, rodovias, INMET, risco e alertas.
+* `POST /api/cron/collect` (a cada 30 min): tempo, rodovias, INMET, risco e alertas.
 * `POST /api/cron/daily` (1x por dia): purga e consolidação mensal.
 
 As duas exigem `Authorization: Bearer <CRON_SECRET>` e ignoram chamadas repetidas em menos de

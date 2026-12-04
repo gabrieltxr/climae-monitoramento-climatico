@@ -33,17 +33,24 @@ def _create_resilient_session() -> requests.Session:
 http_session = _create_resilient_session()
 
 
-def fetch_multi_model_weather(latitude: float, longitude: float) -> dict | None:
+# A Open-Meteo conta variáveis x modelos: cada ponto abaixo custa 3,6 chamadas (12 x 3 / 10) do
+# limite gratuito de 10.000 por dia. Regiões na mesma célula desta grade (~10 km, perto da
+# resolução dos modelos) dividem a consulta: 36 pontos a cada 30 min = ~6.200 por dia.
+GRID_DEGREES = 0.1
+LOCATIONS_PER_REQUEST = 12
+
+
+def fetch_multi_model_weather(points: list[tuple[float, float]]) -> list[dict | None]:
     """
-    Consulta simultaneamente os modelos globais (Best Match/ICON, ECMWF Europeu e GFS/NOAA),
-    incluindo velocidade e direção do vento (wind_direction_10m) para as camadas sinóticas v0.2.
+    Consulta os modelos globais (Best Match/ICON, ECMWF Europeu e GFS/NOAA) para vários pontos
+    de uma vez. Devolve um item por ponto, na mesma ordem (None = sem dado).
     """
     params = {
-        "latitude": latitude,
-        "longitude": longitude,
+        "latitude": ",".join(str(lat) for lat, _ in points),
+        "longitude": ",".join(str(lon) for _, lon in points),
         "models": "best_match,ecmwf_ifs025,gfs_seamless",
         "current": (
-            "temperature_2m,relative_humidity_2m,precipitation,rain,showers,"
+            "temperature_2m,relative_humidity_2m,precipitation,"
             "weather_code,wind_speed_10m,wind_direction_10m"
         ),
         "hourly": (
@@ -54,14 +61,20 @@ def fetch_multi_model_weather(latitude: float, longitude: float) -> dict | None:
         "forecast_days": 2,
         "timezone": "UTC",
     }
+    failed = [None] * len(points)
     try:
         res = http_session.get(OPEN_METEO_URL, params=params, timeout=REQUEST_TIMEOUT)
         res.raise_for_status()
         data = res.json()
-        return data if ("current" in data and "hourly" in data) else None
     except requests.RequestException as exc:
-        logger.warning("Falha na coleta multi-modelo para (%s, %s): %s", latitude, longitude, exc)
-        return None
+        logger.warning("Falha na coleta multi-modelo de %d pontos: %s", len(points), exc)
+        return failed
+    # Um ponto só vem como objeto; vários, como lista na ordem pedida.
+    items = data if isinstance(data, list) else [data]
+    if len(items) != len(points):
+        logger.warning("Open-Meteo devolveu %d pontos em vez de %d.", len(items), len(points))
+        return failed
+    return [item if ("current" in item and "hourly" in item) else None for item in items]
 
 
 MODEL_SUFFIXES = ["", "_best_match", "_ecmwf_ifs025", "_gfs_seamless"]
@@ -332,27 +345,37 @@ def save_region_weather(region: Region, data: dict) -> dict:
     return {"inserted": len(to_insert), "updated": len(to_update)}
 
 
+def _grid_cell(region: Region) -> tuple[int, int]:
+    return round(region.latitude / GRID_DEGREES), round(region.longitude / GRID_DEGREES)
+
+
 def collect_all_regions(budget_seconds: float | None = None) -> dict:
     """Coleta todas as regiões. Passado budget_seconds, as restantes contam como falha."""
-    regions = Region.query.all()
-    summary = {"total_regions": len(regions), "success": 0, "failed": 0, "inserted": 0, "updated": 0}
+    cells: dict[tuple[int, int], list[Region]] = {}
+    for region in Region.query.order_by(Region.id).all():
+        cells.setdefault(_grid_cell(region), []).append(region)
+    groups = list(cells.values())
+    total = sum(len(group) for group in groups)
+    summary = {"total_regions": total, "success": 0, "failed": 0, "inserted": 0, "updated": 0}
     started = time.monotonic()
 
-    for done, region in enumerate(regions):
+    for start in range(0, len(groups), LOCATIONS_PER_REQUEST):
         if budget_seconds is not None and time.monotonic() - started > budget_seconds:
-            summary["failed"] += len(regions) - done
+            summary["failed"] = total - summary["success"]
             logger.warning("Coleta interrompida após %.0f s: %d regiões sem atualizar.",
-                           budget_seconds, len(regions) - done)
+                           budget_seconds, summary["failed"])
             break
-        data = fetch_multi_model_weather(region.latitude, region.longitude)
-        if data:
-            res = save_region_weather(region, data)
-            summary["success"] += 1
-            summary["inserted"] += res["inserted"]
-            summary["updated"] += res["updated"]
-        else:
-            summary["failed"] += 1
-
-        time.sleep(0.15)
+        batch = groups[start:start + LOCATIONS_PER_REQUEST]
+        # O ponto consultado é o da primeira região da célula.
+        results = fetch_multi_model_weather([(group[0].latitude, group[0].longitude) for group in batch])
+        for group, data in zip(batch, results):
+            for region in group:
+                if not data:
+                    summary["failed"] += 1
+                    continue
+                res = save_region_weather(region, data)
+                summary["success"] += 1
+                summary["inserted"] += res["inserted"]
+                summary["updated"] += res["updated"]
 
     return summary
