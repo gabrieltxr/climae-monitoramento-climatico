@@ -1304,6 +1304,35 @@ def test_alert_uses_measured_station_rain(client):
     assert len(rain[0].triggered_rule) <= 100
 
 
+def test_alert_counts_each_past_hour_once(client):
+    """Várias estimativas na mesma hora trazem a mesma chuva: a hora conta uma vez só."""
+    from datetime import timedelta
+    reg = Region.query.first()
+    now = datetime.now(timezone.utc)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+
+    def add_hour(start, values):
+        for minute, rain in zip((0, 15, 30, 45), values):
+            db.session.add(WeatherObservation(region_id=reg.id, observed_at=start + timedelta(minutes=minute),
+                                              is_forecast=False, precipitation_mm=rain, source="modelo"))
+        db.session.commit()
+
+    def rain_alerts():
+        return [a for a in evaluate_region_alerts(reg) if "CHUVA_INTENSA_24H" in a.dedup_key]
+
+    # 8 mm na hora; somando as quatro linhas daria 32 mm e um alerta falso.
+    add_hour(hour - timedelta(hours=3), (8.0, 8.0, 8.0, 8.0))
+    # Hora cortada pelo início da janela de 12h: não entra na soma.
+    add_hour(hour - timedelta(hours=12), (40.0, 40.0, 40.0, 40.0))
+    assert rain_alerts() == []
+
+    # Outra hora, com estimativas diferentes: vale a maior (8 + 20 = 28 mm).
+    add_hour(hour - timedelta(hours=5), (10.0, 20.0, 15.0, None))
+    alerts = rain_alerts()
+    assert len(alerts) == 1
+    assert "28.0 mm" in alerts[0].triggered_rule
+
+
 def test_weather_api_exposes_station(client):
     from datetime import timedelta
     from app.collectors.inmet import save_station_rows

@@ -53,6 +53,21 @@ def send_email_notification(subject: str, body: str) -> str:
         return "erro_envio"
 
 
+def _sum_rain_by_hour(observations: list[WeatherObservation], cutoff: datetime) -> float:
+    """
+    Soma a chuva contando cada hora uma única vez (o maior valor da hora). A coleta grava
+    várias estimativas do "agora" na mesma hora e cada uma já traz a chuva da hora inteira.
+    A hora cortada pelo início da janela fica de fora, para não somar 13 horas em vez de 12.
+    """
+    cutoff = cutoff.replace(tzinfo=None)
+    rain_by_hour: dict[datetime, float] = {}
+    for obs in observations:
+        hour = obs.observed_at.replace(minute=0, second=0, microsecond=0, tzinfo=None)
+        if hour >= cutoff:
+            rain_by_hour[hour] = max(rain_by_hour.get(hour, 0.0), obs.precipitation_mm or 0.0)
+    return sum(rain_by_hour.values())
+
+
 def evaluate_region_alerts(region: Region) -> list[Alert]:
     """
     Avalia regras de chuva intensa, vendaval e risco elevado para uma região
@@ -91,7 +106,7 @@ def evaluate_region_alerts(region: Region) -> list[Alert]:
     )
 
     rain_forecast_24h = sum((f.precipitation_mm or 0.0) for f in forecasts)
-    rain_past_12h = sum((o.precipitation_mm or 0.0) for o in recent_observed)
+    rain_past_12h = _sum_rain_by_hour(recent_observed, past_12h_cutoff)
 
     peak_wind_forecast = max([f.wind_speed or 0.0 for f in forecasts], default=0.0)
     peak_wind_observed = max([o.wind_speed or 0.0 for o in recent_observed], default=0.0)
