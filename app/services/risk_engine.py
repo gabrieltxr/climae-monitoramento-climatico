@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment
 from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, recent_current_observation
 
@@ -48,6 +49,7 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
     # não podem ser contabilizadas como chuva/vento "previstos".
     forecasts_24h = (
         WeatherObservation.query
+        .options(load_only(WeatherObservation.precipitation_mm, WeatherObservation.rain_probability, WeatherObservation.wind_speed))
         .filter_by(region_id=region.id, is_forecast=True)
         .filter(WeatherObservation.observed_at >= current_hour_floor)
         .order_by(WeatherObservation.observed_at.asc())

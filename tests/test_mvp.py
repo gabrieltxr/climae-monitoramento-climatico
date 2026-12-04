@@ -2827,3 +2827,13 @@ def test_client_ip_behind_vercel(monkeypatch, env, expected):
 
 def test_page_does_not_send_visitor_ip_to_geolocation_service(client):
     assert "ipapi" not in client.get("/").text
+
+
+def test_public_reads_are_cached_by_cdn_but_visitor_data_is_not(client):
+    reg_id = Region.query.first().id
+    for path in ("/", "/api/regions", f"/api/weather/{reg_id}", "/api/weather-summary", "/api/alerts"):
+        assert "s-maxage=300" in client.get(path).headers["Cache-Control"], path
+    assert client.get(f"/api/power/status/{reg_id}").headers["Cache-Control"] == "no-store"
+    assert client.get("/api/weather/99999").headers["Cache-Control"] == "no-store"  # erro não fica guardado
+    assert client.post("/api/power/report", json={"region_id": reg_id}).headers["Cache-Control"] == "no-store"
+    assert "s-maxage" not in client.post("/api/cron/collect").headers.get("Cache-Control", "")

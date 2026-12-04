@@ -3858,20 +3858,24 @@
                 onRegionChanged(e.target.value);
             });
 
-            // 1. Checagem silenciosa de rodovias a cada 1 minuto (apenas 1 consulta de timestamp)
-            setInterval(() => {
-                checkForTrafficUpdates();
-            }, 60000);
-
-            // 2. Atualização geral dos painéis a cada 5 minutos (300.000 ms)
-            setInterval(() => {
+            // Atualização automática aos :21 e :51, depois da coleta (:00 e :30, com até 15 min de
+            // atraso). Todas as abas consultam no mesmo minuto, para o banco poder dormir no resto
+            // do tempo. O relógio é local: aba oculta não consulta nada até voltar a ser vista.
+            const REFRESH_PERIOD_MS = 30 * 60 * 1000;
+            const REFRESH_OFFSET_MS = 21 * 60 * 1000;
+            const refreshSlot = () => Math.floor((Date.now() - REFRESH_OFFSET_MS) / REFRESH_PERIOD_MS);
+            let lastRefreshSlot = refreshSlot();
+            function refreshIfDue() {
+                if (document.hidden || refreshSlot() === lastRefreshSlot) return;
+                lastRefreshSlot = refreshSlot();
                 const currentRegionId = document.getElementById('regionSelect').value;
-                if (currentRegionId) {
-                    onRegionChanged(currentRegionId);
-                    loadMapSummary();
-                    loadAlerts();
-                }
-            }, 300000);
+                if (currentRegionId) onRegionChanged(currentRegionId);
+                loadMapSummary();
+                loadAlerts();
+                checkForTrafficUpdates();
+            }
+            setInterval(refreshIfDue, 30000);
+            document.addEventListener('visibilitychange', refreshIfDue);
         });
     </script>
 </body>

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, TrafficEvent
 from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, is_recent_time, recent_current_observation
 
@@ -118,6 +119,7 @@ def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
         cur = recent_current_observation(r.id, now_utc)
         fcs = (
             WeatherObservation.query
+            .options(load_only(WeatherObservation.precipitation_mm, WeatherObservation.wind_speed))
             .filter(
                 WeatherObservation.region_id == r.id,
                 WeatherObservation.is_forecast == True,
