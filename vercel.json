@@ -5,7 +5,7 @@
     "wsgi.py": { "maxDuration": 300 }
   },
   "schedules": {
-    "coleta": { "schedule": "*/15 * * * *", "path": "/api/cron/collect", "requestMethod": "POST" },
+    "coleta": { "schedule": "*/30 * * * *", "path": "/api/cron/collect", "requestMethod": "POST" },
     "manutencao-diaria": { "schedule": "0 6 * * *", "path": "/api/cron/daily", "requestMethod": "POST" }
   }
 }

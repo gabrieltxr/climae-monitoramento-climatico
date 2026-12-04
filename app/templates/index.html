@@ -192,7 +192,7 @@
             flex-wrap: wrap;
         }
 
-        /* Selo Visual de Atualização a cada 15 min */
+        /* Selo Visual de Atualização a cada 30 min */
         .sync-pill {
             display: inline-flex;
             align-items: center;
@@ -1198,9 +1198,9 @@
             </div>
         </div>
         <div class="controls">
-            <div class="sync-pill" title="O coletor em segundo plano busca novos dados da Open-Meteo a cada 15 minutos automaticamente">
+            <div class="sync-pill" title="O coletor em segundo plano busca novos dados da Open-Meteo a cada 30 minutos automaticamente">
                 <span class="pulse-dot"></span>
-                Atualização automática a cada 15 min
+                Atualização automática a cada 30 min
             </div>
 
             <label for="regionSelect" style="font-size: 0.85rem; color: var(--text-muted);">Localidade:</label>
@@ -1277,7 +1277,7 @@
 
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 0.55rem; flex-wrap:wrap;">
                 <span class="meta-info">Tendência Horária — Próximas 24h (Horário de Brasília)</span>
-                <span class="meta-info" style="color:#6ee7b7;">Ciclo de coleta Open-Meteo: 15 em 15 minutos</span>
+                <span class="meta-info" style="color:#6ee7b7;">Ciclo de coleta Open-Meteo: 30 em 30 minutos</span>
             </div>
             <div class="chart-container">
                 <canvas id="forecastChart"></canvas>
@@ -2668,7 +2668,7 @@
                 document.getElementById('weatherMeta').innerText = cur.stale
                     ? `⚠️ Dados desatualizados: última estimativa em ${formatBRT(cur.observed_at)} (mais de ${cur.max_age_minutes} min). ` +
                       `A coleta não está rodando; os valores abaixo não descrevem o agora. Fonte: ${cur.source}`
-                    : `Fonte: ${cur.source} • Atualizado: ${formatBRT(cur.observed_at)} (Horário de Brasília • Ciclo: 15 min)`;
+                    : `Fonte: ${cur.source} • Atualizado: ${formatBRT(cur.observed_at)} (Horário de Brasília • Ciclo: 30 min)`;
                 document.getElementById('weatherMeta').style.color = cur.stale ? '#fbbf24' : '';
             }
 
@@ -3266,8 +3266,8 @@
             }
         }
 
-        // 1. Auto-detecção inteligente (Memória/Cookie -> IP -> Fallback)
-        async function autoDetectRegionOnLoad() {
+        // 1. Região inicial (preferência salva -> região padrão)
+        function autoDetectRegionOnLoad() {
             const select = document.getElementById('regionSelect');
             const savedRegionId = localStorage.getItem('climae_preferred_region_id');
 
@@ -3287,21 +3287,8 @@
                 return;
             }
 
-            // Caso contrário, tenta localizar silenciosamente pelo IP (API pública gratuita)
-            try {
-                const res = await fetch('https://ipapi.co/json/');
-                if (res.ok) {
-                    const ipData = await res.json();
-                    if (ipData.latitude && ipData.longitude) {
-                        selectClosestRegion(ipData.latitude, ipData.longitude, 'Via IP', 25000, false);
-                        return;
-                    }
-                }
-            } catch (err) {
-                console.warn("Auto-detecção por IP indisponível ou bloqueada, usando padrão.", err);
-            }
-
-            // Fallback: carrega a primeira opção da lista
+            // Sem preferência salva, carrega a região padrão. A localização do visitante só é usada
+            // quando ele clica no botão de localizar.
             if (select.value) {
                 onRegionChanged(select.value);
             }
@@ -3852,7 +3839,7 @@
             loadTrafficPanel();
             fetchAlertsPage(1);
 
-            // Inicia com a detecção inteligente (Memória -> IP -> Fallback)
+            // Inicia com a preferência salva ou a região padrão
             autoDetectRegionOnLoad();
 
             const select = document.getElementById('regionSelect');

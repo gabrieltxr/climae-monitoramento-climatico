@@ -1,5 +1,5 @@
 """
-Processo dedicado ao agendador (coleta a cada 15 min, purga diária, consolidação mensal).
+Processo dedicado ao agendador (coleta a cada 30 min, purga diária, consolidação mensal).
 
 Use quando a interface web for servida por um servidor WSGI (gunicorn, waitress etc.
 apontando para `run:app`): nesse modo o agendador NÃO sobe junto com a web, e com

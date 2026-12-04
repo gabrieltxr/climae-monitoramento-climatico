@@ -44,7 +44,9 @@ def create_app(config_class=Config):
     app.register_blueprint(cron_bp)
 
     # Só confia em X-Forwarded-For quando há proxy reverso declarado (ex.: Nginx = 1).
-    trusted_proxies = int(os.getenv("TRUSTED_PROXY_COUNT", "0") or 0)
+    # No Vercel (VERCEL=1) há sempre um, que sobrescreve o header: sem isso, todos os visitantes
+    # teriam o mesmo IP e dividiriam os limites de relatos.
+    trusted_proxies = int(os.getenv("TRUSTED_PROXY_COUNT") or os.getenv("VERCEL") or 0)
     if trusted_proxies > 0:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxies)
 

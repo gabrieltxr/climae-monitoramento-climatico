@@ -24,7 +24,7 @@ def run_scheduled_cycle(app):
 
 def init_scheduler(app):
     """
-    Inicia o agendador em segundo plano a cada 15 minutos (padrão)
+    Inicia o agendador em segundo plano a cada 30 minutos (padrão)
     e avalia alertas automaticamente após cada coleta.
     """
     if app.config.get("TESTING") or app.config.get("DISABLE_SCHEDULER") or os.environ.get("DISABLE_SCHEDULER") == "1":
@@ -34,7 +34,7 @@ def init_scheduler(app):
         return
 
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-        interval_minutes = int(os.getenv("COLLECT_INTERVAL_MINUTES", "15"))
+        interval_minutes = int(os.getenv("COLLECT_INTERVAL_MINUTES", "30"))
 
         def scheduled_job():
             run_scheduled_cycle(app)
@@ -56,7 +56,7 @@ def init_scheduler(app):
             except Exception as e:
                 logger.warning("[SCHEDULER] Aviso na verificação de consolidação mensal: %s", e)
 
-        # Verifica ao ligar o servidor se os dados têm mais de 15 min; se sim, atualiza
+        # Verifica ao ligar o servidor se os dados têm mais de um ciclo; se sim, atualiza
         with app.app_context():
             try:
                 last_obs = (

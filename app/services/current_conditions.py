@@ -1,7 +1,7 @@
 """
 Estimativa "atual" do modelo por região, com limite de idade.
 
-A coleta grava a cada ciclo (15 min) uma estimativa do momento atual (is_forecast=False).
+A coleta grava a cada ciclo (30 min) uma estimativa do momento atual (is_forecast=False).
 Se a coleta para (servidor desligado, API fora), a última estimativa gravada envelhece e
 não pode mais ser tratada como "agora": o risco viraria "Baixo" com dados de dias atrás.
 """
@@ -10,8 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 from app.models import WeatherObservation
 
-# Folga para até 3 coletas seguidas falharem (ciclo de 15 min).
-CURRENT_OBS_MAX_AGE_MINUTES = int(os.getenv("CURRENT_OBS_MAX_AGE_MINUTES", "60"))
+# Ciclo de 30 min + até 15 min de atraso do agendamento do Vercel + até 15 min entre o horário
+# da estimativa e a coleta, com folga para uma coleta falhar.
+CURRENT_OBS_MAX_AGE_MINUTES = int(os.getenv("CURRENT_OBS_MAX_AGE_MINUTES", "90"))
 
 
 def _aware(dt: datetime) -> datetime:

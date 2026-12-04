@@ -383,6 +383,22 @@ class JobRun(db.Model):
     started_at = db.Column(UTCDateTime(), nullable=False)
 
 
+class RateLimitHit(db.Model):
+    """
+    Vaga ocupada num limite por IP (ver IpReportLimiter). `key` é um HMAC por limite e região,
+    sem o IP; a linha é apagada depois de expirar.
+    """
+    __tablename__ = 'rate_limit_hits'
+
+    key = db.Column(db.String(64), primary_key=True)
+    slot = db.Column(db.Integer, primary_key=True, autoincrement=False)
+    expires_at = db.Column(UTCDateTime(), nullable=False)
+
+    __table_args__ = (
+        db.Index('ix_rate_limit_hits_expires_at', 'expires_at'),
+    )
+
+
 class OfficialForecast(db.Model):
     """
     Previsão oficial do INMET por município (apiprevmet3.inmet.gov.br/previsao/{geocode}).

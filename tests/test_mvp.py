@@ -902,11 +902,11 @@ def test_power_vote_region_id_is_normalized(client):
         assert client.post(route, json={"region_id": 99999}).status_code == 404
 
 
-def test_ip_report_limiter_window_and_regions():
+def test_ip_report_limiter_window_and_regions(client):
     """A vaga libera quando o relato mais antigo sai da janela; regiões contam separado."""
     from datetime import timedelta
     from app.services.power_service import IpReportLimiter
-    lim = IpReportLimiter(limit=2, window_minutes=30)
+    lim = IpReportLimiter("teste", limit=2, window_minutes=30)
     t0 = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
     assert lim.try_acquire("ip", 1, t0) == (True, 0)
     assert lim.try_acquire("ip", 1, t0 + timedelta(minutes=10)) == (True, 0)
@@ -1663,7 +1663,8 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
     from app.db_schema import ensure_schema
     app = _file_db_app(tmp_path, "legado.db")
     with app.app_context():
-        later_tables = {"station_observations", "official_warnings", "official_forecasts", "job_runs"}  # 0002–0004 e 0007
+        later_tables = {"station_observations", "official_warnings", "official_forecasts", "job_runs",
+                        "rate_limit_hits"}  # 0002–0004, 0007 e 0008
         # 0005 só adiciona colunas: o banco legado é criado sem elas, como era antes.
         later_columns = {"mean_max_temp_c", "mean_min_temp_c"}
         legacy_tables = [t for name, t in db.metadata.tables.items() if name not in later_tables]
@@ -1680,7 +1681,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
         cols = {c["name"] for c in inspect(db.engine).get_columns("monthly_climate_summaries")}
         assert later_columns <= cols
         with db.engine.connect() as conn:
-            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0007_job_runs"
+            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0008_rate_limit_hits"
         assert _schema_diffs() == []
         db.session.remove()
         db.engine.dispose()
@@ -2461,7 +2462,7 @@ def test_weather_api_flags_stale_current(client):
         db.session.commit()
         rid = reg.id
     cur = client.get(f"/api/weather/{rid}").get_json()["current"]
-    assert cur["temperature_c"] == 18.0 and cur["stale"] is True and cur["max_age_minutes"] == 60
+    assert cur["temperature_c"] == 18.0 and cur["stale"] is True and cur["max_age_minutes"] == 90
 
     with client.application.app_context():
         db.session.add(_old_and_new_obs(rid, 5, temperature_c=21.0))
@@ -2647,7 +2648,7 @@ def test_save_region_weather_batches_and_does_not_duplicate(client):
 def test_collect_all_regions_stops_at_budget(client, monkeypatch):
     from app.collectors import open_meteo
     monkeypatch.setattr(open_meteo, "fetch_multi_model_weather",
-                        lambda *a: pytest.fail("não deveria consultar a API"))
+                        lambda points: pytest.fail("não deveria consultar a API"))
     result = open_meteo.collect_all_regions(budget_seconds=-1)
     assert result["failed"] == result["total_regions"] == 1
 
@@ -2727,3 +2728,73 @@ def test_wsgi_refuses_public_secret_key(key, starts):
     result = subprocess.run([sys.executable, "-B", "-c", "import wsgi; wsgi.app.test_client"],
                             cwd=BASE_DIR, env=env, capture_output=True)
     assert (result.returncode == 0) is starts
+
+
+def test_collect_groups_neighbor_regions_in_one_point(client, monkeypatch):
+    """Regiões na mesma célula dividem a consulta; a falha de um ponto não afeta os outros."""
+    from app.collectors import open_meteo
+    db.session.add(Region(municipality="Rio Grande", name="Vizinha", latitude=-32.036, longitude=-52.099))
+    db.session.add(Region(municipality="Chuí", name="Longe", latitude=-33.69, longitude=-53.46))
+    db.session.commit()
+    requested = []
+
+    def fake_fetch(points):
+        requested.append(points)
+        return [_open_meteo_payload(15.0), None]
+
+    monkeypatch.setattr(open_meteo, "fetch_multi_model_weather", fake_fetch)
+    result = open_meteo.collect_all_regions()
+    assert requested == [[(-32.0350, -52.0986), (-33.69, -53.46)]]
+    assert (result["total_regions"], result["success"], result["failed"]) == (3, 2, 1)
+
+
+def test_fetch_weather_accepts_single_and_multiple_points(monkeypatch):
+    from app.collectors import open_meteo
+    item = {"current": {}, "hourly": {}}
+
+    class FakeResponse:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return self.data
+
+    def answer(data):
+        monkeypatch.setattr(open_meteo.http_session, "get", lambda *a, **k: FakeResponse(data))
+
+    answer(item)
+    assert open_meteo.fetch_multi_model_weather([(1, 2)]) == [item]
+    answer([item, {"error": True}])
+    assert open_meteo.fetch_multi_model_weather([(1, 2), (3, 4)]) == [item, None]
+    answer([item])  # quantidade diferente da pedida: não dá para saber qual ponto é qual
+    assert open_meteo.fetch_multi_model_weather([(1, 2), (3, 4)]) == [None, None]
+
+
+def test_rate_limit_is_shared_and_does_not_store_ip_key(client):
+    """O limite vale entre processos (fica no banco) e some depois da janela."""
+    from app.models import RateLimitHit
+    from app.services.power_service import IpReportLimiter, prune_rate_limit_hits
+    now = datetime.now(timezone.utc)
+    assert IpReportLimiter("x", 1, 30).try_acquire("chave-do-ip", 1, now)[0] is True
+    assert IpReportLimiter("x", 1, 30).try_acquire("chave-do-ip", 1, now)[0] is False  # outra instância
+    assert IpReportLimiter("y", 1, 30).try_acquire("chave-do-ip", 1, now)[0] is True  # outro limite
+    keys = {h.key for h in RateLimitHit.query.all()}
+    assert len(keys) == 2 and "chave-do-ip" not in keys
+    assert prune_rate_limit_hits(now + timedelta(minutes=31)) == 2
+
+
+@pytest.mark.parametrize("env,expected", [({}, "10.0.0.1"), ({"VERCEL": "1"}, "203.0.113.9"),
+                                          ({"VERCEL": "1", "TRUSTED_PROXY_COUNT": "0"}, "10.0.0.1")])
+def test_client_ip_behind_vercel(monkeypatch, env, expected):
+    from flask import request
+    for name in ("VERCEL", "TRUSTED_PROXY_COUNT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    app = create_app(TestConfig)
+    app.add_url_rule("/ip", view_func=lambda: request.remote_addr)
+    res = app.test_client().get("/ip", headers={"X-Forwarded-For": "203.0.113.9"},
+                                environ_base={"REMOTE_ADDR": "10.0.0.1"})
+    assert res.text == expected
+
+
+def test_page_does_not_send_visitor_ip_to_geolocation_service(client):
+    assert "ipapi" not in client.get("/").text

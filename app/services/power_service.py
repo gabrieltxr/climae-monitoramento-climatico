@@ -9,16 +9,17 @@ elétrico por localidade.
 import hashlib
 import hmac
 import math
-import threading
-from collections import deque
 from datetime import datetime, timedelta, timezone
 from flask import Request, current_app
+from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
 from app.models import (
     db,
     Region,
     PowerOutageReport,
     PowerRestorationReport,
     PowerUtilityBulletin,
+    RateLimitHit,
 )
 
 
@@ -67,7 +68,7 @@ POWER_POST_WINDOW_MINUTES = 10
 
 
 def generate_ip_key(request: Request) -> str:
-    """HMAC só do IP da conexão (sem User-Agent), para o teto por IP. Nunca é gravado no banco."""
+    """HMAC só do IP da conexão (sem User-Agent), para o teto por IP. Não é gravado como está (ver IpReportLimiter)."""
     client_ip = request.remote_addr or "127.0.0.1"
     secret = str(current_app.config.get("SECRET_KEY") or "climae-salt-power").encode("utf-8")
     return hmac.new(secret, f"power-ip:{client_ip}".encode("utf-8"), hashlib.sha256).hexdigest()
@@ -75,58 +76,52 @@ def generate_ip_key(request: Request) -> str:
 
 class IpReportLimiter:
     """
-    Janela deslizante em memória: no máximo `limit` ações por (IP, escopo) em `window`
-    (o escopo é a região, ou um nome para limites gerais).
-    Fica em memória de propósito (sem mudança no banco); reiniciar o servidor zera a
-    contagem. Depende de um único processo servindo o app, como garante o run.py.
+    Janela deslizante: no máximo `limit` ações por (IP, escopo) em `window_minutes` (o escopo
+    é a região, ou um nome para limites gerais). Fica no banco para valer entre processos e
+    instâncias do servidor.
+
+    Cada ação ocupa uma vaga numerada, e a chave primária (key, slot) impede que chamadas
+    simultâneas ocupem a mesma vaga. A chave gravada mistura IP, limite e escopo: não dá para
+    ligar as ações de um mesmo IP em regiões diferentes.
     """
 
-    MAX_KEYS = 10_000
-
-    def __init__(self, limit: int = IP_REPORT_LIMIT, window_minutes: int = IP_REPORT_WINDOW_MINUTES):
+    def __init__(self, name: str, limit: int, window_minutes: int):
+        self.name = name
         self.limit = limit
         self.window = timedelta(minutes=window_minutes)
-        self._hits: dict[tuple[str, object], deque] = {}
-        self._lock = threading.Lock()
 
     def try_acquire(self, ip_key: str, scope, now: datetime = None) -> tuple[bool, int]:
         """Reserva uma vaga se houver. Retorna (permitido, minutos até liberar uma vaga)."""
         now = now or datetime.now(timezone.utc)
-        threshold = now - self.window
-        with self._lock:
-            if len(self._hits) > self.MAX_KEYS:
-                self._purge(threshold)
-            hits = self._hits.setdefault((ip_key, scope), deque())
-            while hits and hits[0] <= threshold:
-                hits.popleft()
-            if len(hits) >= self.limit:
-                remaining = (hits[0] + self.window - now).total_seconds() / 60
+        key = hmac.new(ip_key.encode("utf-8"), f"{self.name}:{scope}".encode("utf-8"), hashlib.sha256).hexdigest()
+        prune_rate_limit_hits(now)
+
+        while True:
+            taken = dict(db.session.query(RateLimitHit.slot, RateLimitHit.expires_at).filter_by(key=key).all())
+            free = next((slot for slot in range(self.limit) if slot not in taken), None)
+            if free is None:
+                remaining = (make_aware_utc(min(taken.values())) - now).total_seconds() / 60
                 return False, max(1, int(math.ceil(remaining)))
-            hits.append(now)
-            return True, 0
-
-    def _purge(self, threshold: datetime):
-        for key in [k for k, hits in self._hits.items() if not hits or hits[-1] <= threshold]:
-            del self._hits[key]
-
-
-def get_ip_report_limiter() -> IpReportLimiter:
-    """Um limitador por instância do app (os testes criam um app novo a cada caso)."""
-    return current_app.extensions.setdefault("power_ip_report_limiter", IpReportLimiter())
+            try:
+                db.session.execute(insert(RateLimitHit).values(key=key, slot=free, expires_at=now + self.window))
+                db.session.commit()
+                return True, 0
+            except IntegrityError:  # outra chamada ocupou a vaga: tenta a próxima
+                db.session.rollback()
 
 
-def get_ip_restore_limiter() -> IpReportLimiter:
-    """Uma confirmação de "A Luz Voltou" por IP e região na janela do consenso."""
-    return current_app.extensions.setdefault(
-        "power_ip_restore_limiter", IpReportLimiter(limit=1, window_minutes=RESTORE_WINDOW_MINUTES)
-    )
+def prune_rate_limit_hits(now: datetime = None) -> int:
+    """Apaga as vagas expiradas."""
+    now = now or datetime.now(timezone.utc)
+    deleted = RateLimitHit.query.filter(RateLimitHit.expires_at <= now).delete(synchronize_session=False)
+    db.session.commit()
+    return deleted
 
 
-def get_power_post_limiter() -> IpReportLimiter:
-    """Limite geral de POSTs em /api/power/* por IP."""
-    return current_app.extensions.setdefault(
-        "power_post_limiter", IpReportLimiter(limit=POWER_POST_LIMIT, window_minutes=POWER_POST_WINDOW_MINUTES)
-    )
+ip_report_limiter = IpReportLimiter("report", IP_REPORT_LIMIT, IP_REPORT_WINDOW_MINUTES)
+# Uma confirmação de "A Luz Voltou" por IP e região na janela do consenso.
+ip_restore_limiter = IpReportLimiter("restore", 1, RESTORE_WINDOW_MINUTES)
+power_post_limiter = IpReportLimiter("post", POWER_POST_LIMIT, POWER_POST_WINDOW_MINUTES)
 
 
 def check_report_cooldown(region_id: int, reporter_hash: str, cooldown_minutes: int = 30) -> tuple[bool, int]:
@@ -203,7 +198,7 @@ def record_power_outage_report(region_id: int, reporter_hash: str, comment: str 
         }
 
     if ip_key is not None:
-        allowed, remaining = get_ip_report_limiter().try_acquire(ip_key, region_id)
+        allowed, remaining = ip_report_limiter.try_acquire(ip_key, region_id)
         if not allowed:
             return {
                 "success": False,
@@ -254,7 +249,7 @@ def record_power_restoration(region_id: int, reporter_hash: str, comment: str = 
         }
 
     if ip_key is not None:
-        allowed, remaining = get_ip_restore_limiter().try_acquire(ip_key, region_id)
+        allowed, remaining = ip_restore_limiter.try_acquire(ip_key, region_id)
         if not allowed:
             return {
                 "success": False,
