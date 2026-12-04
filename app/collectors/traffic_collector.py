@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from app.models import db, Region, WeatherObservation, TrafficEvent
+from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, is_recent_time, recent_current_observation
 
 # Condição ESTIMADA de 7 corredores da Zona Sul do RS a partir da previsão dos modelos
 # (chuva e vento comparados com limiares de cada trecho). Não há dado real de trânsito:
@@ -7,6 +8,7 @@ from app.models import db, Region, WeatherObservation, TrafficEvent
 # previsão indica, nunca do que está acontecendo na pista. Não entra no índice de risco.
 SOURCE_LABEL = "Estimativa CLIMAE (previsão dos modelos)"
 NO_ALERT_LABEL = "Sem alerta na previsão"
+NO_DATA_LABEL = "Sem dado recente"
 
 HIGHWAY_CORRIDORS = [
     {
@@ -85,7 +87,8 @@ HIGHWAY_CORRIDORS = [
 def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
     """
     Reúne as métricas meteorológicas atuais e previstas (24h) de todos os municípios
-    atravessados pelo corredor rodoviário/hidroviário.
+    atravessados pelo corredor rodoviário/hidroviário. Estimativa "atual" velha (coleta
+    parada) não entra; has_data=False quando nenhuma região tem estimativa recente nem previsão.
     """
     now_utc = datetime.now(timezone.utc)
     current_hour_floor = now_utc.replace(minute=0, second=0, microsecond=0)
@@ -99,6 +102,7 @@ def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
             "max_wind_24h": 0.0,
             "max_humidity": 0.0,
             "critical_city": municipalities[0] if municipalities else "Zona Sul",
+            "has_data": False,
         }
 
     max_cur_rain = 0.0
@@ -108,14 +112,10 @@ def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
     max_humidity = 0.0
     critical_city = regions[0].municipality
     highest_stress = -1.0
+    has_data = False
 
     for r in regions:
-        cur = (
-            WeatherObservation.query
-            .filter_by(region_id=r.id, is_forecast=False)
-            .order_by(WeatherObservation.observed_at.desc())
-            .first()
-        )
+        cur = recent_current_observation(r.id, now_utc)
         fcs = (
             WeatherObservation.query
             .filter(
@@ -127,6 +127,9 @@ def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
             .limit(24)
             .all()
         )
+        if not cur and not fcs:
+            continue
+        has_data = True
 
         c_rain = (cur.precipitation_mm or 0.0) if cur else 0.0
         c_wind = (cur.wind_speed or 0.0) if cur else 0.0
@@ -152,6 +155,7 @@ def _get_corridor_weather_metrics(municipalities: list[str]) -> dict:
         "max_wind_24h": round(max_wind_24h, 1),
         "max_humidity": round(max_humidity, 0),
         "critical_city": critical_city,
+        "has_data": has_data,
     }
 
 
@@ -160,6 +164,13 @@ def _evaluate_corridor_status(corridor: dict, metrics: dict) -> tuple[str, str]:
     Determina o status operacional e a descrição técnica do corredor
     com base no tipo de via (Federal, Serra, Estadual Urbana/Interior ou Travessia Hidroviária).
     """
+    if not metrics.get("has_data", True):
+        return (
+            NO_DATA_LABEL,
+            f"Sem estimativa do modelo nos últimos {CURRENT_OBS_MAX_AGE_MINUTES} min nem previsão "
+            "para os municípios do trecho (coleta parada?). Nada a avaliar."
+        )
+
     c_type = corridor["type"]
     cur_rain = metrics["max_cur_rain"]
     rain_24h = metrics["max_rain_24h"]
@@ -277,24 +288,31 @@ def get_traffic_panel_data() -> list[dict]:
     """
     Retorna a lista estruturada das ocorrências e condições dos 7 corredores rodoviários.
     Se o banco estiver vazio, aciona update_highway_conditions() para geração inicial.
+    Os corredores só são recalculados no ciclo de coleta: com ela parada, a última avaliação
+    gravada envelhece e sai como "Sem dado recente", não como se fosse de agora.
     """
     corridor_events = TrafficEvent.query.filter(TrafficEvent.highway.isnot(None)).order_by(TrafficEvent.id.asc()).all()
     if not corridor_events:
         update_highway_conditions()
         corridor_events = TrafficEvent.query.filter(TrafficEvent.highway.isnot(None)).order_by(TrafficEvent.id.asc()).all()
 
-    return [
-        {
+    stale_desc = (
+        f"A última avaliação deste trecho tem mais de {CURRENT_OBS_MAX_AGE_MINUTES} min "
+        "(coleta parada?). Nada a avaliar."
+    )
+    items = []
+    for ev in corridor_events:
+        recent = is_recent_time(ev.reported_at)
+        items.append({
             "id": ev.id,
             "highway": ev.highway,
-            "status": ev.status,
-            "description": ev.description,
-            "source": ev.source,
+            "status": ev.status if recent else NO_DATA_LABEL,
+            "description": ev.description if recent else stale_desc,
+            "source": ev.source if recent else SOURCE_LABEL,
             "reported_at": (
                 ev.reported_at.replace(tzinfo=timezone.utc).isoformat()
                 if ev.reported_at and ev.reported_at.tzinfo is None
                 else (ev.reported_at.isoformat() if ev.reported_at else None)
             ),
-        }
-        for ev in corridor_events
-    ]
+        })
+    return items

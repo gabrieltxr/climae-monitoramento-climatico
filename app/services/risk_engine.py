@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment
+from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, recent_current_observation
 
 # v0.3: o trânsito saiu do cálculo. A "situação das rodovias" é estimada a partir da
 # mesma previsão de chuva/vento já pontuada aqui (não há dado real de PRF/Ecosul/DAER),
@@ -39,13 +40,10 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
     now_utc = datetime.now(timezone.utc)
     current_hour_floor = now_utc.replace(minute=0, second=0, microsecond=0)
 
-    # 1. Buscar dados meteorológicos atuais e previsão de 24h
-    current_obs = (
-        WeatherObservation.query
-        .filter_by(region_id=region.id, is_forecast=False)
-        .order_by(WeatherObservation.observed_at.desc())
-        .first()
-    )
+    # 1. Buscar dados meteorológicos atuais e previsão de 24h. A estimativa "atual" só vale
+    #    se for recente (CURRENT_OBS_MAX_AGE_MINUTES): com a coleta parada, a última gravada
+    #    pode ter dias e não descreve o agora.
+    current_obs = recent_current_observation(region.id, now_utc)
     # Apenas horários a partir da hora corrente: previsões vencidas (ainda não purgadas)
     # não podem ser contabilizadas como chuva/vento "previstos".
     forecasts_24h = (
@@ -57,14 +55,17 @@ def calculate_region_risk(region: Region, persist: bool = True) -> RiskAssessmen
         .all()
     )
 
-    # Se não houver dado meteorológico algum, não assume que é seguro: marca como Inconclusivo
+    # Sem estimativa recente nem previsão futura, não assume que é seguro: marca como Inconclusivo
     if not current_obs and not forecasts_24h:
         assessment = RiskAssessment(
             region_id=region.id,
             assessed_at=now_utc,
-            risk_level="Inconclusivo (Sem dados meteorológicos)",
+            risk_level="Inconclusivo",  # o motivo vai em factors["warning"]; a coluna é String(30)
             score=None,
-            factors={"warning": "Dados meteorológicos ausentes para esta região."},
+            factors={"warning": (
+                f"Sem estimativa do modelo nos últimos {CURRENT_OBS_MAX_AGE_MINUTES} min nem previsão "
+                "para as próximas horas (coleta parada ou região sem dados)."
+            )},
             method_version=METHOD_VERSION,
         )
         if persist:

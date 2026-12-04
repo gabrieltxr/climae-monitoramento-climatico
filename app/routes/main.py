@@ -4,6 +4,9 @@ from datetime import datetime, timezone, timedelta
 from flask import Blueprint, current_app, render_template, jsonify, request
 from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment, Alert, TrafficEvent, MonthlyClimateSummary
 from app.services.risk_engine import calculate_region_risk
+from app.services.current_conditions import (
+    CURRENT_OBS_MAX_AGE_MINUTES, is_recent, latest_current_observation,
+)
 from app.collectors.traffic_collector import get_traffic_panel_data, update_highway_conditions
 from app.collectors.inmet import get_region_station_summary
 from app.collectors.inmet_avisos import get_active_warnings, get_region_warnings
@@ -53,13 +56,9 @@ def api_region_weather(region_id):
     """Retorna dados atuais e previsão de 24h de uma região específica para o Dashboard e Gráficos."""
     region = Region.query.get_or_404(region_id)
 
-    # Última observação real (is_forecast=False)
-    current_obs = (
-        WeatherObservation.query
-        .filter_by(region_id=region.id, is_forecast=False)
-        .order_by(WeatherObservation.observed_at.desc())
-        .first()
-    )
+    # Última estimativa do modelo para o "agora" (is_forecast=False), de qualquer idade: o
+    # painel mostra os valores, mas com stale=true quando passou de CURRENT_OBS_MAX_AGE_MINUTES.
+    current_obs = latest_current_observation(region.id)
 
     # Previsão das próximas 24h (is_forecast=True) a partir da hora atual
     now_utc_hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
@@ -93,7 +92,9 @@ def api_region_weather(region_id):
             "wind_speed_kmh": current_obs.wind_speed if current_obs else None,
             "wind_direction": current_obs.wind_direction if current_obs else None,
             "rain_probability": forecasts[0].rain_probability if forecasts else None,
-            "source": current_obs.source if current_obs else "Indisponível"
+            "source": current_obs.source if current_obs else "Indisponível",
+            "stale": not is_recent(current_obs),
+            "max_age_minutes": CURRENT_OBS_MAX_AGE_MINUTES,
         } if current_obs else None,
         "forecast_24h": [
             {
@@ -158,7 +159,9 @@ def get_weather_summary():
 
     summary = []
     for r in regions:
-        current_obs = latest_obs.get(r.id)
+        last_obs = latest_obs.get(r.id)
+        # Estimativa velha (coleta parada) não aparece no mapa como se fosse de agora.
+        current_obs = last_obs if is_recent(last_obs) else None
         forecasts = forecasts_by_region.get(r.id, [])
         rain_24h = sum((f.precipitation_mm or 0.0) for f in forecasts)
         fc = forecasts[0] if forecasts else None
@@ -176,18 +179,19 @@ def get_weather_summary():
             "temperature_c": current_obs.temperature_c if current_obs else None,
             "humidity_percent": current_obs.humidity_percent if current_obs else None,
             "wind_speed": current_obs.wind_speed if current_obs else None,
-            "wind_speed_kmh": current_obs.wind_speed if current_obs else 0,
+            "wind_speed_kmh": current_obs.wind_speed if current_obs else None,
             "wind_direction": current_obs.wind_direction if current_obs else None,  # <-- NOVO (v0.2)
-            "precipitation_mm": current_obs.precipitation_mm if current_obs else 0.0,
-            "rain_probability": fc.rain_probability if fc else 0,
-            "rain_next_24h_mm": round(rain_24h, 1),
+            "precipitation_mm": current_obs.precipitation_mm if current_obs else None,
+            "rain_probability": fc.rain_probability if fc else None,
+            "rain_next_24h_mm": round(rain_24h, 1) if forecasts else None,
             "risk_score": risk.score if risk_current else None,
             "risk_level": risk.risk_level if risk_current else None,
             "risk_assessed_at": to_utc_iso(risk.assessed_at) if risk else None,
             "observed_at": (
-                current_obs.observed_at.replace(tzinfo=timezone.utc).isoformat()
-                if current_obs and current_obs.observed_at else None
+                last_obs.observed_at.replace(tzinfo=timezone.utc).isoformat()
+                if last_obs and last_obs.observed_at else None
             ),
+            "stale": not is_recent(last_obs),
         })
 
     if request.args.get('format') == 'list':
