@@ -315,10 +315,11 @@ def consolidate_month(target_year: int, target_month: int, force: bool = False, 
 
         # Recalcula a Normal Climatológica daquele mês
         recalculate_normal_for_month(r.id, target_month, now_utc)
+        # Grava região a região: se a execução for interrompida, a próxima continua daqui.
+        db.session.commit()
         updated_count += 1
 
     if updated_count > 0:
-        db.session.commit()
         logger.info("[CONSOLIDATOR] Sucesso! Mês %02d/%d consolidado para %d regiões.", target_month, target_year, updated_count)
     if incomplete_count > 0:
         logger.warning(

@@ -1,6 +1,6 @@
 import os
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from app import create_app
 from app.models import db, Region, WeatherObservation, Occurrence, Alert, TrafficEvent
 from app.services.risk_engine import calculate_region_risk
@@ -1663,7 +1663,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
     from app.db_schema import ensure_schema
     app = _file_db_app(tmp_path, "legado.db")
     with app.app_context():
-        later_tables = {"station_observations", "official_warnings", "official_forecasts"}  # migrations 0002–0004
+        later_tables = {"station_observations", "official_warnings", "official_forecasts", "job_runs"}  # 0002–0004 e 0007
         # 0005 só adiciona colunas: o banco legado é criado sem elas, como era antes.
         later_columns = {"mean_max_temp_c", "mean_min_temp_c"}
         legacy_tables = [t for name, t in db.metadata.tables.items() if name not in later_tables]
@@ -1680,7 +1680,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
         cols = {c["name"] for c in inspect(db.engine).get_columns("monthly_climate_summaries")}
         assert later_columns <= cols
         with db.engine.connect() as conn:
-            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0006_weather_source_120"
+            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0007_job_runs"
         assert _schema_diffs() == []
         db.session.remove()
         db.engine.dispose()
@@ -2592,3 +2592,138 @@ def test_postgres_url_is_normalized(prefix):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          env={**os.environ, "DATABASE_URL": prefix + "u:s@host/db"})
     assert out.stdout.split() == ["postgresql+psycopg2://u:s@host/db", "True"]
+
+
+# ---------------------------------------------------------------------------
+# Coleta em lote e rotas /api/cron/* (hospedagem sem processo permanente)
+# ---------------------------------------------------------------------------
+
+def _open_meteo_payload(temp: float) -> dict:
+    """Resposta da Open-Meteo: 12 h passadas, 30 h futuras e o momento atual (a cada 15 min)."""
+    now = datetime.now(timezone.utc)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    times = [(hour + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(-12, 30)]
+    n = len(times)
+    return {
+        "current": {
+            "time": now.replace(minute=now.minute // 15 * 15).strftime("%Y-%m-%dT%H:%M"),
+            "temperature_2m": temp, "relative_humidity_2m": 80, "precipitation": 0.0,
+            "weather_code": 1, "wind_speed_10m": 10, "wind_direction_10m": 90,
+        },
+        "hourly": {
+            "time": times, "temperature_2m": [temp] * n, "relative_humidity_2m": [80] * n,
+            "precipitation": [0.0] * n, "precipitation_probability": [5] * n,
+            "wind_speed_10m": [10] * n, "wind_direction_10m": [90] * n,
+        },
+    }
+
+
+def test_save_region_weather_batches_and_does_not_duplicate(client):
+    from sqlalchemy import event
+    from app.collectors.open_meteo import save_region_weather
+    region = Region.query.first()
+    # 12 h passadas + atual + 24 h de previsão
+    assert save_region_weather(region, _open_meteo_payload(10.0)) == {"inserted": 37, "updated": 0}
+
+    statements = []
+    listener = lambda conn, cur, statement, *a: statements.append(statement)
+    event.listen(db.engine, "before_cursor_execute", listener)
+    try:
+        result = save_region_weather(region, _open_meteo_payload(20.0))
+    finally:
+        event.remove(db.engine, "before_cursor_execute", listener)
+    assert len(statements) <= 4  # região, leitura, inserção e atualização em lote
+    # Normalmente 25 atualizadas; se o relógio virar de quarto de hora no meio, entra linha nova.
+    assert result["updated"] >= 23 and result["inserted"] <= 2
+
+    keys = [(o.observed_at, o.is_forecast) for o in WeatherObservation.query.all()]
+    assert len(keys) == len(set(keys))
+    forecasts = WeatherObservation.query.filter_by(is_forecast=True).all()
+    assert sum(f.temperature_c == 20.0 for f in forecasts) == 24
+    oldest = WeatherObservation.query.order_by(WeatherObservation.observed_at.asc()).first()
+    assert oldest.temperature_c == 10.0  # hora passada já gravada não é reescrita
+
+
+def test_collect_all_regions_stops_at_budget(client, monkeypatch):
+    from app.collectors import open_meteo
+    monkeypatch.setattr(open_meteo, "fetch_multi_model_weather",
+                        lambda *a: pytest.fail("não deveria consultar a API"))
+    result = open_meteo.collect_all_regions(budget_seconds=-1)
+    assert result["failed"] == result["total_regions"] == 1
+
+
+def test_cron_routes_require_secret(client, monkeypatch):
+    from app.routes import cron
+    monkeypatch.setattr(cron, "run_collection_cycle", lambda *a: pytest.fail("não deveria rodar"))
+    monkeypatch.delenv("CRON_SECRET", raising=False)
+    for headers in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer x"}):
+        assert client.post("/api/cron/collect", headers=headers).status_code == 401
+    monkeypatch.setenv("CRON_SECRET", "segredo-de-teste")
+    for headers in ({}, {"Authorization": "Bearer errado"}, {"Authorization": "segredo-de-teste"}):
+        assert client.post("/api/cron/collect", headers=headers).status_code == 401
+        assert client.post("/api/cron/daily", headers=headers).status_code == 401
+
+
+def test_cron_collect_runs_once_and_reports_failure(client, monkeypatch):
+    from app.models import JobRun
+    from app.routes import cron
+    from app.services.collection_cycle import JOB_MIN_INTERVAL
+    monkeypatch.setenv("CRON_SECRET", "segredo-de-teste")
+    headers = {"Authorization": "Bearer segredo-de-teste"}
+    calls = []
+    monkeypatch.setattr(cron, "run_collection_cycle",
+                        lambda budget: calls.append(budget) or {"ok": len(calls) == 1, "failed": [], "steps": {}})
+
+    assert client.post("/api/cron/collect", headers=headers).status_code == 200
+    repeated = client.post("/api/cron/collect", headers=headers)  # entrega repetida
+    assert repeated.status_code == 200 and "skipped" in repeated.get_json()
+    assert len(calls) == 1
+
+    JobRun.query.update({"started_at": datetime.now(timezone.utc) - JOB_MIN_INTERVAL - timedelta(seconds=1)})
+    db.session.commit()
+    assert client.post("/api/cron/collect", headers=headers).status_code == 500  # ciclo com falha
+    assert len(calls) == 2
+
+
+def test_collection_cycle_continues_after_step_failure(client, monkeypatch):
+    from app.services import collection_cycle as cycle
+
+    def broken():
+        db.session.add(Region(municipality=None, name="x", latitude=0, longitude=0))
+        db.session.flush()  # erro do banco: sem rollback, a sessão fica inválida
+
+    monkeypatch.setattr(cycle, "collect_all_regions", lambda budget_seconds=None: {"total_regions": 1, "success": 1})
+    monkeypatch.setattr(cycle, "update_highway_conditions", broken)
+    for name in ("collect_inmet_stations", "sync_official_warnings", "sync_official_forecasts"):
+        monkeypatch.setattr(cycle, name, lambda: {})
+    monkeypatch.setattr(cycle, "run_alert_engine", lambda: Region.query.count())
+    summary = cycle.run_collection_cycle()
+    assert summary["failed"] == ["highways"] and summary["ok"] is False
+    assert summary["steps"]["alerts"] == 1
+
+    monkeypatch.setattr(cycle, "update_highway_conditions", lambda: {})
+    monkeypatch.setattr(cycle, "collect_all_regions", lambda budget_seconds=None: {"total_regions": 1, "success": 0})
+    assert cycle.run_collection_cycle()["failed"] == ["weather"]  # API fora não lança exceção
+
+
+def test_vercel_config_matches_app(client):
+    import json
+    from app.config import BASE_DIR
+    from app.services.collection_cycle import JOB_MIN_INTERVAL
+    config = json.loads((BASE_DIR / "vercel.json").read_text(encoding="utf-8"))
+    assert config["functions"]["wsgi.py"]["maxDuration"] == JOB_MIN_INTERVAL.total_seconds()
+    adapter = client.application.url_map.bind("localhost")
+    for schedule in config["schedules"].values():
+        assert adapter.match(schedule["path"], method=schedule["requestMethod"])[0].startswith("cron.")
+    assert client.get("/static/img/climae_logo.png").status_code == 200
+
+
+@pytest.mark.parametrize("key,starts", [("chave-propria-de-teste", True), ("dev-secret-key", False)])
+def test_wsgi_refuses_public_secret_key(key, starts):
+    import subprocess
+    import sys
+    from app.config import BASE_DIR
+    env = {**os.environ, "SECRET_KEY": key, "DATABASE_URL": "sqlite:///:memory:"}
+    result = subprocess.run([sys.executable, "-B", "-c", "import wsgi; wsgi.app.test_client"],
+                            cwd=BASE_DIR, env=env, capture_output=True)
+    assert (result.returncode == 0) is starts

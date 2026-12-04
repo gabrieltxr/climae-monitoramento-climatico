@@ -26,8 +26,12 @@ class Config:
         _db_url = _default_db
 
     SQLALCHEMY_DATABASE_URI = _db_url
-    # Banco na nuvem derruba conexões paradas: testa a conexão antes de usar.
-    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True} if _db_url.startswith("postgresql") else {}
+    # Banco na nuvem derruba conexões paradas: pool_pre_ping testa a conexão antes de usar.
+    # values_plus_batch envia UPDATEs em lote (o padrão faz uma ida ao banco por linha).
+    SQLALCHEMY_ENGINE_OPTIONS = (
+        {"pool_pre_ping": True, "executemany_mode": "values_plus_batch"}
+        if _db_url.startswith("postgresql+psycopg2") else {}
+    )
 
     # Chave do mapa de fundo (CARTO Basemaps). Vai para o navegador de todo visitante:
     # proteja-a restringindo os domínios no painel da CARTO, não escondendo-a.

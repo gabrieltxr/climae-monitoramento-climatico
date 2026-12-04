@@ -2,12 +2,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
-from app.collectors.open_meteo import collect_all_regions
-from app.collectors.traffic_collector import update_highway_conditions
-from app.collectors.inmet import collect_inmet_stations
-from app.collectors.inmet_avisos import sync_official_warnings
-from app.collectors.inmet_previsao import sync_official_forecasts
-from app.services.alert_engine import run_alert_engine, evaluate_and_record_alerts
+from app.services.collection_cycle import run_collection_cycle
 from app.services.pruning_service import prune_expired_data
 from app.services.monthly_consolidation import consolidate_closed_month
 from app.models import WeatherObservation
@@ -17,50 +12,14 @@ scheduler = BackgroundScheduler()
 
 
 def run_scheduled_cycle(app):
-    """
-    Executa o ciclo periódico completo na ordem lógica:
-    1. Coleta meteorológica Open-Meteo
-    2. Condição estimada dos corredores viários a partir da previsão (+ medições INMET, se houver token)
-    3. Avaliação de risco e geração de alertas (os corredores não entram no risco)
-    """
+    """Executa o ciclo completo (tempo, corredores, INMET, risco e alertas)."""
     with app.app_context():
-        try:
-            print("[SCHEDULER] 1. Executando coleta meteorológica das 56 regiões...")
-            logger.info("[SCHEDULER] 1. Executando coleta meteorológica das 56 regiões...")
-            collect_all_regions()
-
-            print("[SCHEDULER] 2. Atualizando telemetria dos 7 corredores de tráfego...")
-            logger.info("[SCHEDULER] 2. Atualizando telemetria dos 7 corredores de tráfego...")
-            update_highway_conditions()
-
-            # Medições INMET antes dos alertas: as últimas 12h passam a usar o dado medido.
-            # Falha aqui não pode derrubar o ciclo (sem token, a função só retorna).
-            try:
-                collect_inmet_stations()
-            except Exception as e:
-                logger.error("[SCHEDULER] Falha na coleta INMET: %s", e)
-
-            # Avisos oficiais do INMET: independentes dos alertas próprios; falha não derruba o ciclo.
-            try:
-                sync_official_warnings()
-            except Exception as e:
-                logger.error("[SCHEDULER] Falha na coleta dos avisos oficiais do INMET: %s", e)
-
-            # Previsão oficial do INMET por município (cada um no máximo a cada INMET_PREVISAO_HOURS).
-            try:
-                sync_official_forecasts()
-            except Exception as e:
-                logger.error("[SCHEDULER] Falha na coleta da previsão oficial do INMET: %s", e)
-
-            print("[SCHEDULER] 3. Avaliando índices de risco e gerando alertas...")
-            logger.info("[SCHEDULER] 3. Avaliando índices de risco e gerando alertas...")
-            run_alert_engine()
-
+        print("[SCHEDULER] Executando ciclo de coleta...")
+        summary = run_collection_cycle()
+        if summary["ok"]:
             print("[SCHEDULER] Ciclo concluído com sucesso!")
-            logger.info("[SCHEDULER] Ciclo concluído com sucesso!")
-        except Exception as e:
-            print(f"[SCHEDULER ERROR] Falha no ciclo agendado: {e}")
-            logger.error("[SCHEDULER ERROR] Falha no ciclo agendado: %s", e)
+        else:
+            print(f"[SCHEDULER ERROR] Ciclo concluído com falha em: {', '.join(summary['failed'])}")
 
 
 def init_scheduler(app):

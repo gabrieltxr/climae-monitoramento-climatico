@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timezone
 import requests
 from requests.adapters import HTTPAdapter
+from sqlalchemy import insert, update
 from urllib3.util.retry import Retry
 from app.models import db, Region, WeatherObservation
 
@@ -184,9 +185,27 @@ def _parse_utc_iso(time_str: str) -> datetime:
     return dt.replace(tzinfo=timezone.utc)
 
 
+def _existing_observation_ids(region_id: int, slots: list[datetime]) -> dict:
+    """{(horário UTC sem fuso, is_forecast): id} das linhas já gravadas no período."""
+    if not slots:
+        return {}
+    rows = (
+        db.session.query(WeatherObservation.observed_at, WeatherObservation.is_forecast, WeatherObservation.id)
+        .filter(
+            WeatherObservation.region_id == region_id,
+            WeatherObservation.observed_at.between(min(slots), max(slots)),
+        )
+        .order_by(WeatherObservation.id.desc())  # havendo repetidas, vale a mais antiga
+        .all()
+    )
+    return {(observed_at, is_forecast): row_id for observed_at, is_forecast, row_id in rows}
+
+
 def save_region_weather(region: Region, data: dict) -> dict:
-    inserted = 0
-    updated = 0
+    """Grava a coleta da região com uma leitura e duas escritas em lote."""
+    region_id = region.id
+    to_insert: list[dict] = []
+    to_update: list[dict] = []
     now_utc = datetime.now(timezone.utc)
     current_hour_floor = now_utc.replace(minute=0, second=0, microsecond=0)
     current_hour_key = now_utc.strftime("%Y-%m-%dT%H:00")
@@ -207,8 +226,25 @@ def save_region_weather(region: Region, data: dict) -> dict:
     precip_series = _extract_model_series(hourly, "precipitation")
     prob_series = _extract_model_series(hourly, "precipitation_probability")
 
-    # 1. Estimativa do modelo para o momento atual (is_forecast = False)
     current = data.get("current", {})
+    slots = [_parse_utc_iso(t) for t in times]
+    if current and "time" in current:
+        slots.append(_parse_utc_iso(current["time"]))
+    existing = _existing_observation_ids(region_id, slots)
+    seen = set()
+
+    def put(slot_time: datetime, is_forecast: bool, values: dict, overwrite: bool = True):
+        key = (slot_time.replace(tzinfo=None), is_forecast)
+        if key in seen or (key in existing and not overwrite):
+            return
+        seen.add(key)
+        row = {"observed_at": slot_time, "collected_at": now_utc, "is_forecast": is_forecast, **values}
+        if key in existing:
+            to_update.append({"id": existing[key], **row})
+        else:
+            to_insert.append({"region_id": region_id, **row})
+
+    # 1. Estimativa do modelo para o momento atual (is_forecast = False)
     if current and "time" in current:
         obs_time = _parse_utc_iso(current["time"])
 
@@ -236,37 +272,15 @@ def save_region_weather(region: Region, data: dict) -> dict:
         if rain_final == 0.0 and wmo_code is not None and int(wmo_code) in WMO_RAIN_CODES:
             rain_final = 0.2
 
-        existing_obs = WeatherObservation.query.filter_by(
-            region_id=region.id,
-            observed_at=obs_time,
-            is_forecast=False,
-        ).first()
-
-        if existing_obs:
-            existing_obs.temperature_c = temp_final
-            existing_obs.humidity_percent = hum_final
-            existing_obs.precipitation_mm = round(rain_final, 2)
-            existing_obs.wind_speed = wind_final
-            existing_obs.wind_direction = wind_dir_final
-            existing_obs.source = source_now
-            existing_obs.collected_at = now_utc
-            updated += 1
-        else:
-            new_obs = WeatherObservation(
-                region_id=region.id,
-                observed_at=obs_time,
-                collected_at=now_utc,
-                is_forecast=False,
-                temperature_c=temp_final,
-                humidity_percent=hum_final,
-                precipitation_mm=round(rain_final, 2),
-                rain_probability=None,
-                wind_speed=wind_final,
-                wind_direction=wind_dir_final,
-                source=source_now,
-            )
-            db.session.add(new_obs)
-            inserted += 1
+        put(obs_time, False, {
+            "temperature_c": temp_final,
+            "humidity_percent": hum_final,
+            "precipitation_mm": round(rain_final, 2),
+            "rain_probability": None,
+            "wind_speed": wind_final,
+            "wind_direction": wind_dir_final,
+            "source": source_now,
+        })
 
     # 2. Processar série horária
     count_future_hours = 0
@@ -281,27 +295,16 @@ def save_region_weather(region: Region, data: dict) -> dict:
         fc_prob = _avg_model_at_index(prob_series, i) or 0.0
 
         if slot_time < current_hour_floor:
-            existing_past = WeatherObservation.query.filter_by(
-                region_id=region.id,
-                observed_at=slot_time,
-                is_forecast=False,
-            ).first()
-            if not existing_past:
-                past_obs = WeatherObservation(
-                    region_id=region.id,
-                    observed_at=slot_time,
-                    collected_at=now_utc,
-                    is_forecast=False,
-                    temperature_c=fc_temp,
-                    humidity_percent=fc_hum,
-                    precipitation_mm=fc_rain,
-                    rain_probability=None,
-                    wind_speed=fc_wind,
-                    wind_direction=fc_wind_dir,
-                    source=source_past,
-                )
-                db.session.add(past_obs)
-                inserted += 1
+            # Hora passada já gravada não é reescrita.
+            put(slot_time, False, {
+                "temperature_c": fc_temp,
+                "humidity_percent": fc_hum,
+                "precipitation_mm": fc_rain,
+                "rain_probability": None,
+                "wind_speed": fc_wind,
+                "wind_direction": fc_wind_dir,
+                "source": source_past,
+            }, overwrite=False)
             continue
 
         if count_future_hours >= 24:
@@ -311,48 +314,36 @@ def save_region_weather(region: Region, data: dict) -> dict:
         if fc_rain >= 0.3 and fc_prob < 65.0:
             fc_prob = round((fc_prob + 75.0) / 2.0, 0)
 
-        existing_fc = WeatherObservation.query.filter_by(
-            region_id=region.id,
-            observed_at=slot_time,
-            is_forecast=True,
-        ).first()
+        put(slot_time, True, {
+            "temperature_c": fc_temp,
+            "humidity_percent": fc_hum,
+            "precipitation_mm": fc_rain,
+            "rain_probability": fc_prob,
+            "wind_speed": fc_wind,
+            "wind_direction": fc_wind_dir,
+            "source": source_forecast,
+        })
 
-        if existing_fc:
-            existing_fc.temperature_c = fc_temp
-            existing_fc.humidity_percent = fc_hum
-            existing_fc.rain_probability = fc_prob
-            existing_fc.precipitation_mm = fc_rain
-            existing_fc.wind_speed = fc_wind
-            existing_fc.wind_direction = fc_wind_dir
-            existing_fc.source = source_forecast
-            existing_fc.collected_at = now_utc
-            updated += 1
-        else:
-            new_fc = WeatherObservation(
-                region_id=region.id,
-                observed_at=slot_time,
-                collected_at=now_utc,
-                is_forecast=True,
-                temperature_c=fc_temp,
-                humidity_percent=fc_hum,
-                rain_probability=fc_prob,
-                precipitation_mm=fc_rain,
-                wind_speed=fc_wind,
-                wind_direction=fc_wind_dir,
-                source=source_forecast,
-            )
-            db.session.add(new_fc)
-            inserted += 1
-
+    if to_insert:
+        db.session.execute(insert(WeatherObservation), to_insert)
+    if to_update:
+        db.session.execute(update(WeatherObservation), to_update)
     db.session.commit()
-    return {"inserted": inserted, "updated": updated}
+    return {"inserted": len(to_insert), "updated": len(to_update)}
 
 
-def collect_all_regions() -> dict:
+def collect_all_regions(budget_seconds: float | None = None) -> dict:
+    """Coleta todas as regiões. Passado budget_seconds, as restantes contam como falha."""
     regions = Region.query.all()
     summary = {"total_regions": len(regions), "success": 0, "failed": 0, "inserted": 0, "updated": 0}
+    started = time.monotonic()
 
-    for region in regions:
+    for done, region in enumerate(regions):
+        if budget_seconds is not None and time.monotonic() - started > budget_seconds:
+            summary["failed"] += len(regions) - done
+            logger.warning("Coleta interrompida após %.0f s: %d regiões sem atualizar.",
+                           budget_seconds, len(regions) - done)
+            break
         data = fetch_multi_model_weather(region.latitude, region.longitude)
         if data:
             res = save_region_weather(region, data)
