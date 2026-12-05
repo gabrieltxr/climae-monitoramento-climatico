@@ -115,7 +115,7 @@ th { text-align: left; font-weight: 600; color: var(--ink-2); padding: 8px 16px 
 td { border-top: 1px solid var(--line); padding: 11px 16px 11px 0; vertical-align: top; }
 .pager { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 14px; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
-form.filters { align-items: end; }
+form.filters { align-items: end; margin-top: 14px; }
 .filters label, dialog label, .form label { font-size: 15px; font-weight: 600; }
 form.filters div { display: grid; gap: 4px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; margin: 22px 0; }

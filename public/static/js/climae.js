@@ -385,21 +385,30 @@ async function loadClimateHistory(id) {
 }
 
 /* ---------- 07. Eventos ---------- */
-async function loadOccurrences(event) {
-    event.preventDefault();
+const OCC_STEP = 10;
+let occurrences = [];
+let occVisible = OCC_STEP;
+
+// A reanálise é diária: a hora gravada nesses eventos é só preenchimento.
+const occWhen = (o) => (o.source === 'Open-Meteo Archive' ? formatBRT(o.occurred_at).split(',')[0] : formatBRT(o.occurred_at));
+
+function renderOccurrences() {
+    $('occCount').textContent = occurrences.length === 1 ? '1 evento' : `${occurrences.length} eventos`;
+    fillTable($('occTableBody'), occurrences.slice(0, occVisible).map((o) => [occWhen(o), o.region_name, o.event_type, o.severity || 'Não informada', o.description, `${o.source} (${o.reliability})`]), 'Nenhum evento encontrado com esses filtros.');
+    $('btnOccMore').hidden = occurrences.length <= occVisible;
+}
+
+async function loadOccurrences() {
     const params = new URLSearchParams();
     [['region_id', 'occRegionFilter'], ['start_date', 'occStartDate'], ['end_date', 'occEndDate']]
         .forEach(([key, id]) => { if ($(id).value) params.set(key, $(id).value); });
-    $('occCount').textContent = '';
-    if (![...params].length) {
-        fillTable($('occTableBody'), [], 'Escolha uma localidade ou um período antes de buscar.');
-        return;
-    }
     try {
-        const list = await getJSON(`/api/occurrences?${params}`);
-        $('occCount').textContent = list.length === 1 ? '1 evento' : `${list.length} eventos`;
-        fillTable($('occTableBody'), list.map((o) => [formatBRT(o.occurred_at), o.region_name, o.event_type, o.severity || 'Não informada', o.description, `${o.source} (${o.reliability})`]), 'Nenhum evento encontrado com esses filtros.');
+        occurrences = await getJSON(`/api/occurrences?${params}`);
+        occVisible = OCC_STEP;
+        renderOccurrences();
     } catch (err) {
+        $('occCount').textContent = '';
+        $('btnOccMore').hidden = true;
         fillTable($('occTableBody'), [], 'Não foi possível buscar agora. Tente de novo.');
     }
 }
@@ -498,6 +507,7 @@ function start() {
     loadMapSummary();
     if (regionSelect.value) loadRegion(regionSelect.value);
     showTraffic();
+    loadOccurrences();
     fetchAlertsPage(1).catch(() => fillTable($('alertsTableBody'), [], 'Não foi possível carregar os alertas.'));
 
     regionSelect.addEventListener('change', () => { $('locFeedback').textContent = ''; selectRegion(regionSelect.value, true); });
@@ -517,11 +527,10 @@ function start() {
     $('btnAlertsPrev').addEventListener('click', () => quiet(fetchAlertsPage(alertsPage - 1)));
     $('btnAlertsNext').addEventListener('click', () => quiet(fetchAlertsPage(alertsPage + 1)));
     ['climateMonthSelect', 'climateYearSelect'].forEach((id) => $(id).addEventListener('change', () => quiet(loadClimateHistory(regionSelect.value))));
-    $('occForm').addEventListener('submit', loadOccurrences);
-    $('occForm').addEventListener('reset', () => {
-        $('occCount').textContent = '';
-        fillTable($('occTableBody'), [], 'Escolha uma localidade ou um período para buscar.');
-    });
+    $('occForm').addEventListener('submit', (e) => { e.preventDefault(); loadOccurrences(); });
+    // O evento "reset" chega antes de os campos serem limpos.
+    $('occForm').addEventListener('reset', () => setTimeout(loadOccurrences));
+    $('btnOccMore').addEventListener('click', () => { occVisible += OCC_STEP; renderOccurrences(); });
 
     // Atualização automática aos :21 e :51, depois da coleta (:00 e :30, com até 15 min de
     // atraso). Todas as abas consultam no mesmo minuto, para o banco poder dormir no resto
