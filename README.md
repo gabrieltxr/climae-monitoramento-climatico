@@ -24,16 +24,13 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 * **Atualização Automática:** Motor em segundo plano (APScheduler) a cada 30 minutos com tolerância a falhas.
 
 ### 02. Mapa Geoespacial Interativo & Despoluído
-* **Visualização Cartográfica:** Leaflet com base de alta visibilidade CartoDB Dark Matter.
+* **Visualização Cartográfica:** Leaflet com a base clara Voyager da CARTO.
 * **3 Camadas Dinâmicas:**
   1. **Riscos & Condições:** Severidade e classificação por cor de cada localidade.
   2. **Vetores de Vento:** Setas orientadas reais com velocidade em km/h e cálculo vetorial cartesiano ($u, v$).
   3. **Massas de Ar (Térmica):** Gradiente térmico contínuo com sensação e umidade.
-* **Arquitetura de Zoom Responsivo (Padrão Windy / Progressive Disclosure):**
-  * **Visão Regional (Zoom < 11):** Agrupa os 56 bairros em **8 macro-clusters municipais**, exibindo valores médios sem poluição visual ou sobreposição de etiquetas.
-  * **Visão Municipal (Zoom 11):** Transição suave para marcadores compactos onde apenas a região selecionada tem destaque completo; os demais exibem métricas via tooltip translúcido no `hover`.
-  * **Revelação Progressiva (Zoom 12 a 14+):** Conforme o zoom se aproxima, bairros vizinhos (raio de 8 km a 22 km) revelam automaticamente seus nomes e rótulos de forma harmoniosa e sem colisão.
-* **Persistência de Região:** Sincronização em dupla camada (`localStorage` + cookie HTTP) para manter a seleção do usuário mesmo após recarregar a página.
+* **Cidades e bairros:** de longe, o mapa mostra um ponto por município; ao aproximar (zoom 11 ou mais), mostra os bairros. Tocar num ponto troca a localidade da página.
+* **Persistência de Região:** a localidade escolhida fica só no navegador (`localStorage`). A página é a mesma para todos os visitantes e pode ficar no cache do CDN.
 
 ### 03. Índice de Risco Climático Dinâmico (`v0.3-dinamico`)
 * Pontuação explicável de 0 a 100 pontos calculada por motor probabilístico ponderado.
@@ -221,13 +218,13 @@ Nos endereços de teste (preview) os agendamentos nascem desativados. Mesmo assi
 
 ### Publicar boletins oficiais de energia
 
-Ainda não há tela para isso (prevista para a reconstrução do frontend); a publicação é
-feita direto pela API, com um token de administrador.
+A tela fica em `/boletins` e pede um token de administrador a cada envio. O token vai só no
+header da requisição: não é guardado no navegador nem aparece na URL.
 
 1. Defina no `.env` um token longo e aleatório e reinicie o servidor
    (vazio = publicação desativada):
    `ADMIN_API_TOKEN=` + o resultado de `python -c "import secrets; print(secrets.token_hex(32))"`
-2. Envie o boletim com o token no header `X-Admin-Token`:
+2. Preencha o formulário em `/boletins`, ou envie pela API com o token no header `X-Admin-Token`:
 
 ```bash
 curl -X POST http://127.0.0.1:5000/api/power/bulletins \

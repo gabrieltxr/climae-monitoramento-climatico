@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <meta name="referrer" content="no-referrer">
+    <title>Publicar boletim de energia | CLIMAE</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/climae_logo.png') }}">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700;800&display=swap">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/climae.css') }}">
+    <script defer src="{{ url_for('static', filename='js/base.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/boletins.js') }}"></script>
+</head>
+<body>
+<div class="hero">
+    <header class="topbar wrap"><a class="brand" href="/"><img src="{{ url_for('static', filename='img/climae_logo.png') }}" alt="" width="40" height="40">CLIMAE</a></header>
+</div>
+<main class="wrap">
+    <div class="row row-7-5">
+        <section>
+            <h1 class="page-title">Publicar boletim de energia</h1>
+            <p class="form-intro">O boletim aparece na hora para todos os moradores do município, por 48 horas. Não dá para editar nem apagar por esta página.</p>
+            <!-- Sem "name" nos campos: nenhum valor, nem o token, pode ir parar na URL. -->
+            <form id="bulletinForm" class="form" method="post" autocomplete="off">
+                <div><label for="fMunicipality">Município</label>
+                    <select id="fMunicipality" required>
+                        <option value="">Escolha</option>
+                        <option value="Zona Sul">Todos (Zona Sul)</option>
+                        {% for m in municipalities %}<option>{{ m }}</option>{% endfor %}
+                    </select></div>
+                <div><label for="fSource">Quem emitiu o comunicado</label><input id="fSource" maxlength="80" required></div>
+                <div><label for="fHeadline">Título</label><input id="fHeadline" maxlength="160" required></div>
+                <div><label for="fBody">Texto</label><textarea id="fBody" required></textarea></div>
+                <div><label for="fAffected">Clientes sem luz (opcional)</label><input id="fAffected" type="number" min="1" max="2000000" step="1" inputmode="numeric">
+                    <span class="small">Acima de 500, o painel passa a mostrar interrupção confirmada.</span></div>
+                <div><label for="fSeverity">Gravidade</label>
+                    <select id="fSeverity"><option value="informativo">Informativo</option><option value="alerta" selected>Alerta</option><option value="critico">Crítico</option></select></div>
+                <div><label for="fToken">Token de administrador</label><input id="fToken" class="masked" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+                    <span class="small">Não fica guardado: é pedido a cada publicação.</span></div>
+                <p id="formMessage" class="form-msg" role="status"></p>
+                <div class="buttons"><button type="submit" id="btnPublish" class="btn btn-solid" disabled>Publicar boletim</button></div>
+            </form>
+        </section>
+        <section>
+            <div class="head"><h2>Últimos boletins</h2></div>
+            <ul id="recentBulletins" class="rows"><li>Carregando…</li></ul>
+        </section>
+    </div>
+</main>
+<footer><div class="wrap"><p>Publique só comunicados que você recebeu da fonte indicada.</p></div></footer>
+</body>
+</html>
