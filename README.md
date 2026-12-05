@@ -1,29 +1,41 @@
 # CLIMAE — Sistema de Monitoramento Climático da Zona Sul do RS
 
-[![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
+[![Python Version](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/)
 [![Framework](https://img.shields.io/badge/framework-Flask-lightgrey.svg)](https://flask.palletsprojects.com/)
-[![Database](https://img.shields.io/badge/database-SQLite%20%2F%20SQLAlchemy-green.svg)](https://www.sqlite.org/)
+[![Database](https://img.shields.io/badge/database-SQLite%20%7C%20Postgres-green.svg)](https://www.postgresql.org/)
+[![Deploy](https://img.shields.io/badge/deploy-Vercel-black.svg)](https://climae-omega.vercel.app)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteorológico baseado em modelos numéricos, avaliação contínua de risco geoespacial, condição estimada de corredores viários e análise climatológica histórica para **56 regiões e bairros distribuídos em 8 municípios da Zona Sul do Rio Grande do Sul**.
 
+**No ar:** <https://climae-omega.vercel.app> (Vercel + Postgres no Neon; ver seção 4, "Coleta por HTTP").
+
 > **Sobre os dados meteorológicos:** as condições "atuais" e das últimas 12 horas do
-> painel são **estimativas dos modelos** (ECMWF, GFS e ICON, via API de previsão do
-> Open-Meteo), não leituras de pluviômetro ou anemômetro. Com um token do INMET
+> painel são **estimativas dos modelos** (ECMWF, GFS e o Best Match do Open-Meteo, que a
+> página cita como ICON), não leituras de pluviômetro ou anemômetro. Com um token do INMET
 > configurado, o painel também mostra a medição da estação automática mais próxima
 > (até 30 km) e os alertas das últimas 12h passam a usar o dado medido (ver seção 3).
 
 ---
 
-## 1. Módulos do Sistema (7 Painéis Integrados)
+## 1. O que a página mostra
 
-### 01. Dashboard Meteorológico (Modelos Numéricos)
+Uma página por localidade, escolhida na lista do topo, no mapa ou pelo botão **Perto de mim**
+(geolocalização do navegador; nada é enviado a serviços de terceiros). As seções abaixo seguem
+a ordem da página.
+
+### Condições agora e próximas 24 horas (modelos numéricos)
 * **Consenso Multi-Modelo:** Coleta sincronizada dos modelos **Best Match**, **ECMWF IFS 0.25°** e **GFS Seamless** via Open-Meteo API.
 * **Métricas Principais:** Temperatura, sensação térmica, umidade relativa, pressão, ponto de orvalho, velocidade e direção do vento (10m), precipitação acumulada e probabilidade de chuva.
-* **Tendência Horária:** Gráficos interativos para projeção das próximas 24 horas.
-* **Atualização Automática:** Motor em segundo plano (APScheduler) a cada 30 minutos com tolerância a falhas.
+* **Tendência Horária:** gráfico de temperatura e chance de chuva nas próximas 24 horas.
+* **Atualização Automática:** a cada 30 minutos, pelo APScheduler (`python run.py` ou `scripts/run_scheduler.py`) ou pelos agendamentos do `vercel.json` no site publicado.
 
-### 02. Mapa Geoespacial Interativo & Despoluído
+### Avisos e previsão oficiais do INMET
+* **Avisos meteorológicos** ativos que atingem o município aparecem no topo, separados dos alertas do CLIMAE.
+* **Próximos dias:** previsão oficial de 5 dias do município (texto, mínima/máxima, umidade e vento).
+* Nenhum dos dois entra no índice de risco nem nos alertas (detalhes na seção 3).
+
+### Mapa da região
 * **Visualização Cartográfica:** Leaflet com a base clara Voyager da CARTO.
 * **3 Camadas Dinâmicas:**
   1. **Riscos & Condições:** Severidade e classificação por cor de cada localidade.
@@ -32,22 +44,29 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 * **Cidades e bairros:** de longe, o mapa mostra um ponto por município; ao aproximar (zoom 11 ou mais), mostra os bairros. Tocar num ponto troca a localidade da página.
 * **Persistência de Região:** a localidade escolhida fica só no navegador (`localStorage`). A página é a mesma para todos os visitantes e pode ficar no cache do CDN.
 
-### 03. Índice de Risco Climático Dinâmico (`v0.3-dinamico`)
+### Risco climático — índice dinâmico (`v0.3-dinamico`)
 * Pontuação explicável de 0 a 100 pontos calculada por motor probabilístico ponderado.
 * **Pesos Analíticos:**
   * **Precipitação e Saturação (40% / máx. 40 pts):** Volume acumulado/previsto em 24h e probabilidade de tempestade.
   * **Histórico e Vulnerabilidade Local (35% / máx. 35 pts):** Densidade de ocorrências históricas na região com baseline calibrado.
   * **Condições Complementares (25% / máx. 25 pts):** Pico de vento (até 21 pts) e umidade relativa crítica (até 4 pts).
-* **Sem trânsito no cálculo (desde a `v0.3`):** a condição dos corredores (painel 04) é estimada a partir da mesma previsão de chuva e vento; somá-la contava o clima duas vezes. Avaliações gravadas antes guardam `v0.2-dinamico` em `method_version`.
+* **Sem trânsito no cálculo (desde a `v0.3`):** a condição dos corredores (seção Rodovias) é estimada a partir da mesma previsão de chuva e vento; somá-la contava o clima duas vezes. Avaliações gravadas antes guardam `v0.2-dinamico` em `method_version`.
 * **Faixas de Severidade:** `0–24` Baixo | `25–49` Moderado | `50–74` Alto | `75–100` Muito Alto.
-* **Dados velhos não viram "Baixo":** a estimativa "atual" só entra se tiver até `CURRENT_OBS_MAX_AGE_MINUTES` (padrão 90, no `.env`). Com a coleta parada e sem previsão para as próximas horas, o risco fica `Inconclusivo`. O mapa mostra "--", o painel 01 avisa "Dados desatualizados" e os corredores do painel 04 ficam "Sem dado recente" quando a última avaliação passa desse limite.
+* **Dados velhos não viram "Baixo":** a estimativa "atual" só entra se tiver até `CURRENT_OBS_MAX_AGE_MINUTES` (padrão 90, no `.env`). Com a coleta parada e sem previsão para as próximas horas, o risco fica `Inconclusivo`. O mapa mostra "--", o topo da página avisa "Dados desatualizados" e os corredores da seção Rodovias ficam "Sem dado recente" quando a última avaliação passa desse limite.
 
-### 04. Rodovias — Condição Estimada
+### Rodovias — condição estimada
 * **Não é dado de trânsito:** nenhuma informação vem da PRF, Ecosul, DNIT, DAER ou da travessia. Para cada corredor, o CLIMAE compara a chuva (última hora e próximas 24h) e o vento previstos nos municípios atravessados com limiares próprios do trecho, e descreve o que a previsão indica (chuva na pista, alagamento, vento na balsa, neblina).
 * 7 corredores: **BR-116**, **BR-392**, **BR-471**, **BR-293**, **ERS-734** (Rio Grande ↔ Cassino), **ERS-265** e a **travessia Rio Grande ↔ São José do Norte**. Trechos fora dos 8 municípios do catálogo (Capão do Leão, Piratini) não têm dado próprio: entram só pelos municípios do catálogo.
-* Não entra no índice de risco (ver painel 03).
+* Não entra no índice de risco (ver Risco climático).
 
-### 05. Central de Alertas e Normalizações
+### Faltou luz por aí? (energia elétrica)
+* **Relatos de moradores:** botões **Relatar falta de luz** e **A luz voltou**. O visitante é identificado só por um hash HMAC do IP e do navegador, com a `SECRET_KEY` como sal; o IP não é guardado.
+* **Status da localidade:** 1 relato nos últimos 30 min (ou 2 na última hora) = "Relato Isolado"; 3 ou mais em 30 min = "Falta de Luz Reportada por Moradores".
+* **"A luz voltou" exige consenso:** os relatos de queda só deixam de contar com 2 confirmações de IPs diferentes em 45 min.
+* **Contra abuso:** no máximo 2 relatos de falta de luz por IP e região a cada 30 min (abaixo dos 3 que mudam o status) e 30 envios de energia por IP a cada 10 min. Os limites ficam no banco, então valem também no Vercel.
+* **Boletins oficiais:** um comunicado publicado em `/boletins` (ver seção 4) aparece no painel e, acima de 500 clientes afetados, vira "Interrupção de Energia Confirmada por {fonte}".
+
+### Alertas do CLIMAE
 * Geração automatizada de alertas operacionais para:
   * Chuva Intensa ($\ge$ 25 mm/24h)
   * Vendaval e Rajadas Fortes ($\ge$ 55 km/h)
@@ -55,7 +74,7 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 * **Paginação Server-Side:** Navegação fluida e eficiente na tabela de eventos.
 * **Sem alertas repetidos:** a mesma regra não dispara de novo na mesma região antes de 12 horas (`ALERT_REPEAT_HOURS` no `.env`); um evento longo é relembrado no máximo a cada 12h.
 
-### 06. Histórico Climático Mensal & Normais Climatológicas (ERA5)
+### O clima de cada mês — histórico ERA5 e normais
 * **100% de Cobertura das 56 Regiões:** Mais de **18.700 registros consolidados**.
 * **Série Histórica Contínua:** Dados mensais de **2000 a 2026** obtidos via reanálise global ERA5 (Open-Meteo Archive).
 * **Normais Climatológicas:** Médias históricas dos 12 meses do ano para comparação de desvios e anomalias de temperatura (°C) e precipitação (mm).
@@ -63,9 +82,10 @@ Aplicação web modular em Python (Flask) desenvolvida para monitoramento meteor
 * **Faixa de temperatura da normal:** duas linhas. *Médias diárias* = média das máximas e das mínimas de cada dia (a faixa típica do dia, comparável à normal do INMET). *Extremos do mês (média dos anos)* = média, ao longo dos anos, da maior máxima e da menor mínima de cada mês — não é recorde. O ERA5 suaviza os extremos em 1 a 3,6 °C frente às estações (ver `scripts/validate_era5_bdmep.py`). As médias diárias ficam "sem dado" até o histórico ser preenchido por `scripts/backfill_daily_temp_means.py`.
 * **Normal oficial INMET 1991–2020 (referência):** para o mês escolhido, mostra a normal da estação convencional mais próxima (Pelotas, Rio Grande ou Santa Vitória do Palmar) até `INMET_NORMALS_MAX_DISTANCE_KM` (padrão 60 km): chuva, dias com chuva ≥ 1 mm, temperatura média e médias das máximas e mínimas. Jaguarão fica a mais de 100 km de todas e não recebe. A estação de Rio Grande tem falhas no período (sem máximas, sem dias de chuva, sem a média de agosto), que aparecem como "sem dado". As anomalias continuam calculadas sobre a normal ERA5.
 
-### 07. Histórico de Eventos e Ocorrências Documentadas
+### Eventos já registrados
 * Registro georreferenciado de eventos adversos (alagamentos, destelhamentos, quedas de árvores, ressacas).
 * Cada ocorrência traz a fonte citada no cadastro (ex.: Defesa Civil RS, S2iD, ANA, Praticagem da Barra, SANEP, PRF/Ecosul). Não há integração automática com esses órgãos.
+* Também entram eventos de reanálise: chuva ou vento extremos achados na série histórica por `scripts/find_historical_extremes.py`, sem impacto confirmado no local.
 * Filtros dinâmicos por município, bairro, nível de severidade e período.
 
 ---
@@ -87,7 +107,7 @@ O sistema cobre 8 municípios do extremo sul gaúcho (lista mantida em `app/regi
 ## 3. Como Executar o Projeto Localmente
 
 ### Pré-requisitos
-* Python 3.11, 3.12 ou 3.13
+* Python 3.13 (versão do CI e do `.python-version`)
 * Gerenciador de pacotes `pip` e ambiente virtual `venv`
 
 ### Passo a Passo
@@ -125,14 +145,18 @@ python run.py
 Acesse a aplicação no navegador em: **`http://127.0.0.1:5000`**
 
 > **Servindo via WSGI (gunicorn, waitress etc.):** o agendador de coleta só sobe junto
-> com a web em `python run.py`. Ao servir `run:app` por um servidor WSGI, rode o
+> com a web em `python run.py`. Ao servir `wsgi:app` (ou `run:app`) por um servidor WSGI, rode o
 > agendador em **um único** processo separado com `python scripts/run_scheduler.py`
 > (e não rode `run.py` ao mesmo tempo, para não duplicar as coletas).
 
 > **SECRET_KEY:** é o sal do hash anônimo dos relatos de energia. Defina uma chave
 > própria no `.env` (`python -c "import secrets; print(secrets.token_hex(32))"`).
 > Com `CLIMAE_HOST` fora de 127.0.0.1, o `run.py` recusa subir com chave vazia ou
-> pública. Via WSGI essa verificação não roda: defina a chave antes de publicar.
+> pública, e o `wsgi.py` (entrada do Vercel e de servidores WSGI) recusa sempre.
+
+> **Atrás de proxy reverso:** defina `TRUSTED_PROXY_COUNT` (ex.: Nginx = 1) para o IP real
+> do visitante valer nos limites de relatos de energia. Com 0 (padrão) o `X-Forwarded-For` é
+> ignorado, porque o cliente pode forjá-lo. No Vercel já vale 1 sem configurar.
 
 > **Mapa de fundo (CARTO):** os tiles exigem uma chave da CARTO Basemaps em
 > `CARTO_BASEMAPS_KEY` no `.env`; sem ela o mapa aparece com o aviso "API KEY REQUIRED".
@@ -184,6 +208,10 @@ Acesse a aplicação no navegador em: **`http://127.0.0.1:5000`**
 * `scripts/build_inmet_normals.py`: Regera `app/data/inmet_normals_1991_2020.json` a partir das planilhas oficiais do INMET (só é preciso se o INMET corrigir as planilhas).
 * `scripts/validate_era5_bdmep.py`: Compara o histórico mensal ERA5 do banco com as estações automáticas do INMET (BDMEP, zips anuais de ~90 MB sem token) e gera um relatório em Markdown; só lê o banco (ex.: `--years 2015-2025 --out relatorio.md`).
 * `scripts/cleanup_all_regions.py`: Limpeza e reestruturação atômica das regiões.
+* `scripts/find_historical_extremes.py`: Procura chuva ou vento extremos na série ERA5 (padrão: ≥ 85 mm/dia ou rajada ≥ 90 km/h); com `--save` grava como eventos de reanálise.
+* `scripts/validate_risk_history.py`: Recalcula o índice de risco nos dias dos eventos documentados, para conferir a fórmula contra o histórico.
+* `scripts/preflight_check.py`: Verifica o banco e as APIs externas; o `run.py` o executa ao iniciar.
+* `scripts/clear_legacy_wind_direction.py`: Apaga a direção do vento gravada antes da correção da média circular (simula por padrão).
 
 ### Esquema do banco (migrations)
 
