@@ -17,6 +17,14 @@ class TestConfig:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
 
+def frontend_source():
+    """Página principal e seus scripts, num texto só."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    files = [root / "app" / "templates" / "index.html", *sorted((root / "public" / "static" / "js").glob("*.js"))]
+    return "\n".join(f.read_text(encoding="utf-8") for f in files)
+
+
 @pytest.fixture
 def client():
     app = create_app(TestConfig)
@@ -150,7 +158,6 @@ def test_wind_gets_traffic_points_in_v03(client):
 
 def test_corridor_panel_is_labeled_as_estimate(client):
     """Painel 04: fonte é a estimativa do CLIMAE, nunca PRF/Ecosul/DAER."""
-    from pathlib import Path
     from app.collectors.traffic_collector import HIGHWAY_CORRIDORS, SOURCE_LABEL
     from app.regions_catalog import REGIONS
     data = client.get("/api/traffic").get_json()
@@ -161,7 +168,7 @@ def test_corridor_panel_is_labeled_as_estimate(client):
     catalog = {r["city"] for r in REGIONS}
     for corridor in HIGHWAY_CORRIDORS:
         assert set(corridor["municipalities"]) <= catalog
-    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    template = frontend_source()
     assert "PRF & Ecosul</span>" not in template
     assert "Não é informe da PRF" in template
 
@@ -1555,8 +1562,7 @@ def test_weather_summary_hides_stale_risk(client):
 def test_map_risk_colors_cover_engine_levels():
     # O mapa já esperou "Médio" (o motor gera "Moderado") e comparava o texto exato,
     # deixando Moderado, "(Provisório)" e Inconclusivo verdes.
-    from pathlib import Path
-    html = (Path(__file__).resolve().parents[1] / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    html = frontend_source()
     assert "'Médio'" not in html
     assert "function riskBaseLevel" in html
     assert "startsWith('moderado')" in html
@@ -1718,8 +1724,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
 
 def test_carto_key_comes_from_config_not_from_template():
     """A chave da CARTO sai do .env (CARTO_BASEMAPS_KEY); o template não traz chave fixa."""
-    from pathlib import Path
-    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    template = frontend_source()
     assert "png?key=" not in template
 
     class KeyConfig(TestConfig):
@@ -2420,8 +2425,7 @@ def test_climate_history_exposes_daily_means_and_labels(client):
 
 
 def test_climate_panel_labels_extremes_as_mean_of_years():
-    from pathlib import Path
-    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    template = frontend_source()
     assert "Mín abs:" not in template
     assert "Extremos do mês (média dos anos)" in template and "climNormTempMeans" in template
 
@@ -2516,7 +2520,6 @@ def test_weather_summary_hides_stale_values(client):
 def test_corridors_without_recent_data_say_so(client):
     from app.collectors.traffic_collector import NO_DATA_LABEL, update_highway_conditions
     from app.models import TrafficEvent
-    from pathlib import Path
     with client.application.app_context():
         reg = Region.query.first()   # Rio Grande
         db.session.add(_old_and_new_obs(reg.id, 12 * 24 * 60, precipitation_mm=30.0, wind_speed=80.0))
@@ -2530,7 +2533,7 @@ def test_corridors_without_recent_data_say_so(client):
         update_highway_conditions()
         ers = TrafficEvent.query.filter(TrafficEvent.highway.like("ERS-734%")).one()
         assert ers.status == "Alerta de Alagamento na Pista"
-    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    template = frontend_source()
     assert "status-nodata" in template and "Dados desatualizados" in template
     # Risco Inconclusivo: cinza e com o motivo, não verde nem "Carregando...".
     assert "Inconclusivo: cinza, nunca verde" in template and "f.warning ||" in template
@@ -2570,8 +2573,7 @@ def test_every_risk_level_fits_the_column(client):
 
 
 def test_map_wind_without_data_is_not_zero():
-    from pathlib import Path
-    template = (Path(__file__).resolve().parent.parent / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+    template = frontend_source()
     assert "wind_speed ?? 0" not in template
 
 
@@ -2837,3 +2839,25 @@ def test_public_reads_are_cached_by_cdn_but_visitor_data_is_not(client):
     assert client.get("/api/weather/99999").headers["Cache-Control"] == "no-store"  # erro não fica guardado
     assert client.post("/api/power/report", json={"region_id": reg_id}).headers["Cache-Control"] == "no-store"
     assert "s-maxage" not in client.post("/api/cron/collect").headers.get("Cache-Control", "")
+
+
+# --- Frontend ---
+
+def test_home_is_the_same_for_every_visitor(client):
+    """A página fica no cache do CDN: a localidade de um visitante não pode aparecer para outro."""
+    plain = client.get("/").data
+    client.set_cookie("climae_preferred_region_id", "2")
+    assert client.get("/").data == plain
+
+
+def test_bulletin_page_never_stores_or_exposes_the_token(client):
+    from pathlib import Path
+    html = client.get("/boletins").get_data(as_text=True)
+    form = html[html.index("<form"):html.index("</form>")]
+    # Sem "name" e com POST: um envio nativo (script falhou) não leva nenhum campo, nem na URL.
+    assert 'method="post"' in form and " name=" not in form
+    assert 'type="password"' not in form  # o navegador ofereceria salvar
+    script = (Path(__file__).resolve().parents[1] / "public" / "static" / "js" / "boletins.js").read_text(encoding="utf-8")
+    assert "'X-Admin-Token': token" in script
+    for forbidden in ("setItem", "document.cookie", "location", "console."):
+        assert forbidden not in script

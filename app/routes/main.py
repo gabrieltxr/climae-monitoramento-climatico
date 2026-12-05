@@ -37,13 +37,18 @@ def cache_public_reads(response):
 @main_bp.route('/')
 def index():
     regions = Region.query.order_by(Region.municipality, Region.name).all()
-    preferred_id = request.cookies.get('climae_preferred_region_id')
     return render_template(
         'index.html',
         regions=regions,
-        preferred_id=preferred_id,
         carto_basemaps_key=current_app.config.get('CARTO_BASEMAPS_KEY', ''),
     )
+
+@main_bp.route('/boletins')
+def bulletins_page():
+    """Formulário para publicar boletins de energia. A permissão é conferida no POST, pelo token."""
+    rows = db.session.query(Region.municipality).distinct().order_by(Region.municipality).all()
+    return render_template('boletins.html', municipalities=[m for (m,) in rows])
+
 
 @main_bp.route('/api/regions')
 def api_regions():
