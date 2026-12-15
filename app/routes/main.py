@@ -6,7 +6,7 @@ from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, Occurrence, RiskAssessment, Alert, TrafficEvent, MonthlyClimateSummary
 from app.services.risk_engine import calculate_region_risk
 from app.services.current_conditions import (
-    CURRENT_OBS_MAX_AGE_MINUTES, is_recent, latest_current_observation,
+    CURRENT_OBS_MAX_AGE_MINUTES, is_daytime, is_recent, latest_current_observation,
 )
 from app.collectors.traffic_collector import get_traffic_panel_data, update_highway_conditions
 from app.collectors.inmet import get_region_station_summary
@@ -114,6 +114,8 @@ def api_region_weather(region_id):
             "wind_speed_kmh": current_obs.wind_speed if current_obs else None,
             "wind_direction": current_obs.wind_direction if current_obs else None,
             "rain_probability": forecasts[0].rain_probability if forecasts else None,
+            "weather_code": current_obs.weather_code if current_obs else None,
+            "is_day": is_daytime(region.latitude, region.longitude, current_obs.observed_at) if current_obs else None,
             "source": current_obs.source if current_obs else "Indisponível",
             "stale": not is_recent(current_obs),
             "max_age_minutes": CURRENT_OBS_MAX_AGE_MINUTES,

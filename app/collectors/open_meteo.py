@@ -251,7 +251,9 @@ def save_region_weather(region: Region, data: dict) -> dict:
         if key in seen or (key in existing and not overwrite):
             return
         seen.add(key)
-        row = {"observed_at": slot_time, "collected_at": now_utc, "is_forecast": is_forecast, **values}
+        # Todas as linhas com as mesmas chaves: a gravação em lote segue em uma instrução só.
+        row = {"observed_at": slot_time, "collected_at": now_utc, "is_forecast": is_forecast,
+               "weather_code": None, **values}
         if key in existing:
             to_update.append({"id": existing[key], **row})
         else:
@@ -292,6 +294,9 @@ def save_region_weather(region: Region, data: dict) -> dict:
             "rain_probability": None,
             "wind_speed": wind_final,
             "wind_direction": wind_dir_final,
+            # Pior condição entre os modelos (mesmo critério da chuva acima); a página
+            # escolhe a ilustração do tempo por este código.
+            "weather_code": int(wmo_code) if wmo_code is not None else None,
             "source": source_now,
         })
 
