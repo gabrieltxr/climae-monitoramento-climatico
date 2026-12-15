@@ -1337,7 +1337,7 @@ def test_alert_counts_each_past_hour_once(client):
     add_hour(hour - timedelta(hours=5), (10.0, 20.0, 15.0, None))
     alerts = rain_alerts()
     assert len(alerts) == 1
-    assert "28.0 mm" in alerts[0].triggered_rule
+    assert "28,0 mm" in alerts[0].triggered_rule
 
 
 def test_weather_api_exposes_station(client):
@@ -2422,8 +2422,8 @@ def test_climate_history_exposes_daily_means_and_labels(client):
         db.session.commit()
     data = client.get(f"/api/climate-history/{rid}?month=7&year=2030").get_json()
     assert data["month_normal"]["mean_max_temp_c"] == 17.4
-    assert "médias diárias: mín 8.6 °C / máx 17.4 °C" in data["outlook_text"]
-    assert "extremos do mês, média dos anos: mín 3.0 °C / máx 25.2 °C" in data["outlook_text"]
+    assert "médias diárias: mínima de 8,6 °C e máxima de 17,4 °C" in data["outlook_text"]
+    assert "extremos do mês, média dos anos: mínima de 3,0 °C e máxima de 25,2 °C" in data["outlook_text"]
 
 
 def test_climate_panel_labels_extremes_as_mean_of_years():
@@ -2534,7 +2534,7 @@ def test_corridors_without_recent_data_say_so(client):
         db.session.commit()
         update_highway_conditions()
         ers = TrafficEvent.query.filter(TrafficEvent.highway.like("ERS-734%")).one()
-        assert ers.status == "Alerta de Alagamento na Pista"
+        assert ers.status == "Alerta de alagamento na pista"
     template = frontend_source()
     assert "status-nodata" in template and "Dados desatualizados" in template
     # Risco Inconclusivo: cinza e com o motivo, não verde nem "Carregando...".
@@ -2888,3 +2888,10 @@ def test_bulletin_page_never_stores_or_exposes_the_token(client):
     assert "'X-Admin-Token': token" in script
     for forbidden in ("setItem", "document.cookie", "location", "console."):
         assert forbidden not in script
+
+
+def test_br_number_format_uses_comma():
+    from app.text_format import br
+    assert br(36.3) == "36,3"
+    assert br(27.4, 0) == "27"
+    assert br(25.0, None) == "25" and br(25.5, None) == "25,5"
