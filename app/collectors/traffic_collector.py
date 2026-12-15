@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, TrafficEvent
+from app.text_format import br
 from app.services.current_conditions import CURRENT_OBS_MAX_AGE_MINUTES, is_recent_time, recent_current_observation
 
 # Condição ESTIMADA de 7 corredores da Zona Sul do RS a partir da previsão dos modelos
@@ -20,7 +21,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 55.0,
         "wind_alert": 50.0,
         "wind_critical": 68.0,
-        "feature_note": "Pontes sobre Canal São Gonçalo e Arroio Pelotas",
+        "feature_note": "pontes sobre Canal São Gonçalo e Arroio Pelotas",
     },
     {
         "highway": "BR-392 (Corredor Portuário & Serra dos Tapes — Rio Grande / Pelotas / Canguçu)",
@@ -30,7 +31,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 45.0,
         "wind_alert": 48.0,
         "wind_critical": 65.0,
-        "feature_note": "Curvas sinuosas na Serra dos Tapes e acesso ao Porto",
+        "feature_note": "curvas sinuosas na Serra dos Tapes e acesso ao Porto",
     },
     {
         "highway": "BR-471 (Trecho Taim / Fronteira — Rio Grande / Santa Vitória / Chuí)",
@@ -40,7 +41,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 50.0,
         "wind_alert": 45.0,
         "wind_critical": 62.0,
-        "feature_note": "Vento cruzado em campo aberto e visibilidade no Taim",
+        "feature_note": "vento cruzado em campo aberto e visibilidade no Taim",
     },
     {
         "highway": "BR-293 (Corredor da Campanha — Pelotas / Capão do Leão / Piratini)",
@@ -50,7 +51,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 50.0,
         "wind_alert": 50.0,
         "wind_critical": 65.0,
-        "feature_note": "Travessia sobre a bacia do Rio Piratini",
+        "feature_note": "travessia sobre a bacia do Rio Piratini",
     },
     {
         "highway": "ERS-734 (Corredor Urbano-Litorâneo — Rio Grande ↔ Balneário Cassino)",
@@ -60,7 +61,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 35.0,
         "wind_alert": 45.0,
         "wind_critical": 60.0,
-        "feature_note": "Drenagem de planície costeira (pórtico ao Cassino)",
+        "feature_note": "drenagem de planície costeira (pórtico ao Cassino)",
     },
     {
         "highway": "ERS-265 (Eixo Interiorano — São Lourenço do Sul ↔ Canguçu ↔ Piratini)",
@@ -70,7 +71,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 40.0,
         "wind_alert": 45.0,
         "wind_critical": 60.0,
-        "feature_note": "Pontes baixas sobre arroios e declives de serra",
+        "feature_note": "pontes baixas sobre arroios e declives de serra",
     },
     {
         "highway": "BR-101 / Travessia Hidroviária (Balsa Rio Grande ↔ São José do Norte)",
@@ -80,7 +81,7 @@ HIGHWAY_CORRIDORS = [
         "rain_critical_24h": 55.0,
         "wind_alert": 35.0,          # Navegação no canal sente ventos a partir de 35 km/h
         "wind_critical": 48.0,       # Acima de 48 km/h há risco real de suspensão de balsa/lanchas
-        "feature_note": "Canal de acesso da Lagoa dos Patos (sensível a vento e nevoeiro)",
+        "feature_note": "canal de acesso da Lagoa dos Patos (sensível a vento e nevoeiro)",
     },
 ]
 
@@ -185,70 +186,70 @@ def _evaluate_corridor_status(corridor: dict, metrics: dict) -> tuple[str, str]:
     if c_type == "hidroviario":
         if cur_wind >= corridor["wind_critical"] or peak_wind >= corridor["wind_critical"]:
             return (
-                "Risco de Suspensão (Vento Forte no Canal)",
-                f"Previsão de vento de até {peak_wind:.0f} km/h no canal de acesso ({city}). Com esse vento, balsas e lanchas costumam ser suspensas por segurança — confirme com o operador da travessia."
+                "Risco de suspensão (vento forte no canal)",
+                f"Previsão de vento de até {br(peak_wind, 0)} km/h no canal de acesso ({city}). Com esse vento, balsas e lanchas costumam ser suspensas por segurança — confirme com o operador da travessia."
             )
         if hum >= 96 and cur_wind <= 18.0:
             return (
-                "Atenção (Restrição de Visibilidade / Nevoeiro)",
-                f"Umidade de {hum:.0f}% com vento fraco favorece nevoeiro no canal da Lagoa dos Patos. A travessia pode atrasar."
+                "Atenção (visibilidade restrita por nevoeiro)",
+                f"Umidade de {br(hum, 0)}% com vento fraco favorece nevoeiro no canal da Lagoa dos Patos. A travessia pode atrasar."
             )
         if peak_wind >= corridor["wind_alert"] or rain_24h >= corridor["rain_alert_24h"]:
             return (
-                "Operação em Atenção (Marola / Vento Moderado)",
-                f"Previsão de vento de {peak_wind:.0f} km/h e chuva de {rain_24h:.1f} mm em 24h: cautela no embarque entre Rio Grande e São José do Norte."
+                "Operação em atenção (marola e vento moderado)",
+                f"Previsão de vento de {br(peak_wind, 0)} km/h e chuva de {br(rain_24h)} mm em 24 h: cautela no embarque entre Rio Grande e São José do Norte."
             )
-        return (NO_ALERT_LABEL, f"Previsão sem vento nem chuva acima dos limiares da travessia (vento máx: {peak_wind:.0f} km/h).")
+        return (NO_ALERT_LABEL, f"Previsão sem vento nem chuva acima dos limiares da travessia (vento máximo de {br(peak_wind, 0)} km/h).")
 
     # 2. Lógica para Rodovias (Federais e Estaduais)
     # Condição Crítica (Bloqueio Parcial / Alerta Máximo)
     if cur_rain >= 8.0 or rain_24h >= corridor["rain_critical_24h"] or peak_wind >= corridor["wind_critical"]:
         if c_type == "estadual_urbana":
             return (
-                "Alerta de Alagamento na Pista",
-                f"Chuva forte estimada ({rain_24h:.1f} mm em 24h | {cur_rain:.1f} mm na última hora) em {city}. Risco de lâmina d'água nas faixas laterais e rotatórias de acesso ao Cassino."
+                "Alerta de alagamento na pista",
+                f"Chuva forte estimada ({br(rain_24h)} mm em 24 h e {br(cur_rain)} mm na última hora) em {city}. Risco de lâmina d'água nas faixas laterais e rotatórias de acesso ao Cassino."
             )
         if c_type == "estadual_interior":
             return (
-                "Risco Crítico em Pontes e Trechos Rurais",
-                f"Previsão de {rain_24h:.1f} mm em 24h e vento de {peak_wind:.0f} km/h na altura de {city}. Risco de submersão de pontes baixas e barro na pista."
+                "Risco crítico em pontes e trechos rurais",
+                f"Previsão de {br(rain_24h)} mm em 24 h e vento de {br(peak_wind, 0)} km/h na altura de {city}. Risco de submersão de pontes baixas e barro na pista."
             )
         if c_type == "serra_porto":
             return (
-                "Alerta Severo na Serra / Acesso Portuário",
-                f"Previsão de {rain_24h:.1f} mm em 24h e vento de {peak_wind:.0f} km/h ({city}). Risco de aquaplanagem, queda de galhos e lentidão na Serra dos Tapes."
+                "Alerta severo na serra e no acesso portuário",
+                f"Previsão de {br(rain_24h)} mm em 24 h e vento de {br(peak_wind, 0)} km/h ({city}). Risco de aquaplanagem, queda de galhos e lentidão na Serra dos Tapes."
             )
         return (
-            "Condição Crítica (Chuva / Vento Severo)",
-            f"Previsão de {rain_24h:.1f} mm em 24h e vento de até {peak_wind:.0f} km/h no trecho de {city} ({corridor['feature_note']}). Reduza a velocidade."
+            "Condição crítica (chuva ou vento severo)",
+            f"Previsão de {br(rain_24h)} mm em 24 h e vento de até {br(peak_wind, 0)} km/h no trecho de {city} ({corridor['feature_note']}). Reduza a velocidade."
         )
 
     # Condição de Atenção (Pista Molhada / Vento Lateral / Neblina)
     if cur_rain >= 0.4 or rain_24h >= corridor["rain_alert_24h"] or peak_wind >= corridor["wind_alert"]:
         reasons = []
         if cur_rain >= 0.4:
-            reasons.append(f"chuva estimada de {cur_rain:.1f} mm na última hora")
+            reasons.append(f"chuva estimada de {br(cur_rain)} mm na última hora")
         elif rain_24h >= corridor["rain_alert_24h"]:
-            reasons.append(f"chuva prevista de {rain_24h:.1f} mm/24h")
+            reasons.append(f"chuva prevista de {br(rain_24h)} mm em 24 h")
         if peak_wind >= corridor["wind_alert"]:
-            reasons.append(f"vento previsto de {peak_wind:.0f} km/h")
+            reasons.append(f"vento previsto de {br(peak_wind, 0)} km/h")
 
         reason_str = " e ".join(reasons)
         return (
-            "Atenção na Pista",
+            "Atenção na pista",
             f"Trecho próximo a {city} com {reason_str}. Atenção redobrada em: {corridor['feature_note']}."
         )
 
     # Condição de Neblina densa em rodovias de várzea/planície (BR-471 Taim / BR-116)
     if hum >= 96 and cur_wind <= 15.0:
         return (
-            "Atenção (Visibilidade Reduzida / Neblina)",
-            f"Umidade de {hum:.0f}% com vento fraco favorece neblina no trecho de {city} ({corridor['feature_note']}). Mantenha farol baixo aceso."
+            "Atenção (visibilidade reduzida por neblina)",
+            f"Umidade de {br(hum, 0)}% com vento fraco favorece neblina no trecho de {city} ({corridor['feature_note']}). Mantenha farol baixo aceso."
         )
 
     return (
         NO_ALERT_LABEL,
-        f"Previsão sem chuva nem vento acima dos limiares do trecho (vento máx: {peak_wind:.0f} km/h | chuva 24h: {rain_24h:.1f} mm)."
+        f"Previsão sem chuva nem vento acima dos limiares do trecho (vento máximo de {br(peak_wind, 0)} km/h e chuva de {br(rain_24h)} mm em 24 h)."
     )
 
 

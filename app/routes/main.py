@@ -13,6 +13,7 @@ from app.collectors.inmet import get_region_station_summary
 from app.collectors.inmet_avisos import get_active_warnings, get_region_warnings
 from app.collectors.inmet_previsao import get_region_forecast
 from app.services.inmet_normals import get_region_inmet_normal
+from app.text_format import br
 
 main_bp = Blueprint('main', __name__)
 
@@ -392,8 +393,12 @@ def get_alerts():
 def health():
     return jsonify({"status": "ok", "phase": "Fase 4 - Risco e Transito ativos"})
 
+MONTH_NAMES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+               "setembro", "outubro", "novembro", "dezembro"]
+
+
 def _fmt_c(value) -> str:
-    return f"{value:.1f} °C" if value is not None else "sem dado"
+    return f"{br(value)} °C" if value is not None else "sem dado"
 
 
 def _temp_range_text(normal: dict) -> str:
@@ -404,11 +409,11 @@ def _temp_range_text(normal: dict) -> str:
     """
     parts = []
     if normal.get("mean_min_temp_c") is not None or normal.get("mean_max_temp_c") is not None:
-        parts.append(f"médias diárias: mín {_fmt_c(normal.get('mean_min_temp_c'))} / "
-                     f"máx {_fmt_c(normal.get('mean_max_temp_c'))}")
+        parts.append(f"médias diárias: mínima de {_fmt_c(normal.get('mean_min_temp_c'))} e "
+                     f"máxima de {_fmt_c(normal.get('mean_max_temp_c'))}")
     if normal.get("min_temp_c") is not None or normal.get("max_temp_c") is not None:
-        parts.append(f"extremos do mês, média dos anos: mín {_fmt_c(normal.get('min_temp_c'))} / "
-                     f"máx {_fmt_c(normal.get('max_temp_c'))}")
+        parts.append(f"extremos do mês, média dos anos: mínima de {_fmt_c(normal.get('min_temp_c'))} e "
+                     f"máxima de {_fmt_c(normal.get('max_temp_c'))}")
     return f" ({'; '.join(parts)})" if parts else ""
 
 
@@ -496,21 +501,21 @@ def api_climate_history(region_id: int):
             temp_anomaly_c = round(selected_record["avg_temp_c"] - month_normal["avg_temp_c"], 1)
 
         if rain_anomaly_pct > 20:
-            rain_status = f"Acima da média histórica (+{rain_anomaly_pct}%)"
+            rain_status = f"acima da média histórica: {br(rain_anomaly_pct)}% a mais"
         elif rain_anomaly_pct < -20:
-            rain_status = f"Abaixo da média histórica ({rain_anomaly_pct}%)"
+            rain_status = f"abaixo da média histórica: {br(-rain_anomaly_pct)}% a menos"
         else:
-            rain_status = f"Dentro da normalidade climatológica ({rain_anomaly_pct:+.1f}%)"
+            rain_status = f"dentro do normal: {br(rain_anomaly_pct)}%" if rain_anomaly_pct <= 0 else f"dentro do normal: +{br(rain_anomaly_pct)}%"
 
         outlook_text = (
-            f"No período {selected_month:02d}/{selected_year}, o acumulado registrado é de "
-            f"{rec_rain:.1f} mm frente à média histórica de {norm_rain:.1f} mm ({rain_status})."
+            f"Em {MONTH_NAMES[selected_month - 1]} de {selected_year}, o acumulado registrado é de "
+            f"{br(rec_rain)} mm, para uma média histórica de {br(norm_rain)} mm ({rain_status})."
         )
     elif month_normal:
         outlook_text = (
-            f"Projeção Climatológica para o mês {selected_month:02d}: espera-se chuva média em torno de "
-            f"{month_normal['total_rain_mm']:.1f} mm (~{month_normal['rainy_days']} dias chuvosos) e "
-            f"temperatura média de {month_normal['avg_temp_c']:.1f} °C{_temp_range_text(month_normal)}."
+            f"Projeção climatológica para {MONTH_NAMES[selected_month - 1]}: espera-se chuva média em torno de "
+            f"{br(month_normal['total_rain_mm'])} mm (cerca de {month_normal['rainy_days']} dias chuvosos) e "
+            f"temperatura média de {_fmt_c(month_normal['avg_temp_c'])}{_temp_range_text(month_normal)}."
         )
 
     return jsonify({

@@ -7,6 +7,7 @@ from sqlalchemy.orm import load_only
 from app.models import db, Region, WeatherObservation, Alert
 from app.services.risk_engine import calculate_region_risk
 from app.collectors.inmet import get_region_station_summary
+from app.text_format import br
 
 logger = logging.getLogger(__name__)
 
@@ -116,18 +117,18 @@ def evaluate_region_alerts(region: Region) -> list[Alert]:
 
     # 3. Estação INMET no raio com ao menos 9 das últimas 12h: a medição substitui a
     #    estimativa do modelo para o passado (a previsão continua vindo dos modelos).
-    past_rain_label = "estimada pelo modelo (últimas 12h)"
-    past_wind_label = "estimado pelo modelo nas últimas 12h"
+    past_rain_label = "estimada pelo modelo nas últimas 12 h"
+    past_wind_label = "estimado pelo modelo nas últimas 12 h"
     station = get_region_station_summary(region, now=now_utc)
     if station:
         # Só o código: triggered_rule é String(100).
         station_ref = f"na estação INMET {station['code']}"
         if station["rain_12h_mm"] is not None:
             rain_past_12h = station["rain_12h_mm"]
-            past_rain_label = f"medida {station_ref} (últimas 12h)"
+            past_rain_label = f"medida {station_ref} nas últimas 12 h"
         if station["peak_wind_12h_kmh"] is not None:
             peak_wind_observed = station["peak_wind_12h_kmh"]
-            past_wind_label = f"medido {station_ref} nas últimas 12h"
+            past_wind_label = f"medido {station_ref} nas últimas 12 h"
 
     effective_rain = max(rain_forecast_24h, rain_past_12h)
     peak_wind = max(peak_wind_forecast, peak_wind_observed)
@@ -137,23 +138,23 @@ def evaluate_region_alerts(region: Region) -> list[Alert]:
     triggered_rules = []
 
     if effective_rain >= RAIN_ALERT_MM:
-        origem_chuva = "prevista (24h)" if rain_forecast_24h >= rain_past_12h else past_rain_label
+        origem_chuva = "prevista em 24 h" if rain_forecast_24h >= rain_past_12h else past_rain_label
         triggered_rules.append((
             "CHUVA_INTENSA_24H",
-            f"Chuva acumulada {origem_chuva} de {effective_rain:.1f} mm (Limiar: {RAIN_ALERT_MM} mm)"
+            f"Chuva acumulada {origem_chuva}: {br(effective_rain)} mm (limite: {br(RAIN_ALERT_MM, None)} mm)"
         ))
 
     if peak_wind >= WIND_ALERT_KMH:
         origem_vento = "previsto" if peak_wind_forecast >= peak_wind_observed else past_wind_label
         triggered_rules.append((
             "VENDAVAL_PREVISTO",
-            f"Vento {origem_vento} de {peak_wind:.1f} km/h (Limiar: {WIND_ALERT_KMH} km/h)"
+            f"Vento {origem_vento}: {br(peak_wind)} km/h (limite: {br(WIND_ALERT_KMH, None)} km/h)"
         ))
 
     if risk_assessment.score is not None and risk_assessment.score >= RISK_ALERT_SCORE:
         triggered_rules.append((
             "RISCO_ELEVADO",
-            f"Índice de Risco atingiu nível '{risk_assessment.risk_level}' (Score: {risk_assessment.score}/100)"
+            f"Índice de risco no nível {risk_assessment.risk_level.lower()}: {br(risk_assessment.score)} de 100 pontos"
         ))
 
     created_alerts = []

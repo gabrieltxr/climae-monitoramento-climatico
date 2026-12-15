@@ -9,6 +9,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from app import create_app
 from app.models import db, Region, Occurrence
+from app.text_format import br
 
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
@@ -99,11 +100,11 @@ def scan_extremes(start_date: str, end_date: str, min_rain: float, min_wind: flo
                         total_found += 1
                         triggers = []
                         if rain_val >= min_rain:
-                            triggers.append(f"Chuva: {rain_val:.1f} mm")
+                            triggers.append(f"chuva de {br(rain_val)} mm")
                         if wind_val >= min_wind:
-                            triggers.append(f"Rajada: {wind_val:.1f} km/h")
+                            triggers.append(f"rajada de {br(wind_val)} km/h")
 
-                        trigger_text = " | ".join(triggers)
+                        trigger_text = " e ".join(triggers)
                         print(f"  [{d_str}] {reg.municipality:<24} -> {trigger_text}")
 
                         if save_to_db:
@@ -124,7 +125,7 @@ def scan_extremes(start_date: str, end_date: str, min_rain: float, min_wind: flo
                                     event_type=ev_type,
                                     occurred_at=dt_utc,
                                     severity="Alta" if (rain_val >= 110 or wind_val >= 100) else "Média",
-                                    description=f"Gatilho meteorológico detectado via série histórica ({trigger_text}). Requer validação de impacto local.",
+                                    description=f"Extremo encontrado na série histórica: {trigger_text}. O impacto no local não foi confirmado.",
                                     source="Open-Meteo Archive",
                                     reliability="anomalia meteorológica"
                                 )

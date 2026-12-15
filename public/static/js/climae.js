@@ -123,7 +123,7 @@ async function loadRegionWeather(id) {
     $('valPrecip').textContent = num(cur?.precipitation_mm, ' mm');
     $('valProb').textContent = num(cur?.rain_probability, '%', 0);
     $('weatherMeta').textContent = cur
-        ? `ECMWF, GFS e ICON, ${formatBRT(cur.observed_at)}. Não é medição de estação.`
+        ? `ECMWF, GFS e ICON, ${formatBRT(cur.observed_at)}.`
         : 'Sem estimativa para esta localidade.';
 
     const stale = Boolean(cur?.stale);
@@ -165,7 +165,8 @@ function renderWarnings(list) {
 }
 
 function renderOfficialForecast(ofc, id) {
-    const names = { manha: 'manhã', tarde: 'tarde', noite: 'noite' };
+    const names = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' };
+    const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
     $('officialForecastTitle').textContent = `Próximos dias em ${ofc?.municipality || cityName(id)}`;
     if (!ofc?.days?.length) {
         $('officialForecast').innerHTML = '<p>Previsão oficial indisponível no momento.</p>';
@@ -174,11 +175,18 @@ function renderOfficialForecast(ofc, id) {
     }
     $('officialForecast').innerHTML = ofc.days.map((d) => {
         const [y, m, day] = d.date.split('-').map(Number);
-        const label = new Date(y, m - 1, day).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit' }).replace(/[.,]/g, '');
+        // O pt-BR do navegador escreve o dia da semana em minúscula ("ter., 15"): vira "Ter 15".
+        const label = cap(new Date(y, m - 1, day).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit' }).replace(/[.,]/g, ''));
         const temps = hasValue(d.temp_min) && hasValue(d.temp_max) ? `${num(d.temp_min, '', 0)} a ${num(d.temp_max, '°', 0)}` : '--';
-        // Turnos com o mesmo texto viram um só.
-        const same = d.periods.every((p) => p.summary === d.periods[0].summary);
-        const text = same ? d.periods[0]?.summary : d.periods.map((p) => (names[p.period] ? `${names[p.period]}: ${p.summary}` : p.summary)).join('; ');
+        // Turnos seguidos com o mesmo texto viram um só: "Manhã e tarde: Muitas nuvens. Noite: Poucas nuvens".
+        const groups = [];
+        d.periods.forEach((p) => {
+            const last = groups[groups.length - 1];
+            if (last && last.summary === p.summary) last.names.push(names[p.period] || p.period);
+            else groups.push({ summary: p.summary, names: [names[p.period] || p.period] });
+        });
+        const text = groups.length <= 1 ? (groups[0]?.summary || '--')
+            : groups.map((g) => `${g.names.map((n, i) => (i ? n.toLowerCase() : n)).join(' e ')}: ${g.summary}`).join('. ');
         return `<div class="day"><strong>${esc(label)}</strong><span>${temps}</span><span>${esc(text)}</span></div>`;
     }).join('');
     $('officialForecastMeta').textContent = `Consultada em ${formatBRT(ofc.fetched_at)}.`;
@@ -406,8 +414,8 @@ async function loadClimateHistory(id) {
     $('climInmetNormal').hidden = !inm;
     if (inm) {
         $('climInmetNormal').innerHTML = `<span class="tag tag-of">Oficial INMET</span> Normal ${esc(inm.period)} da estação ${esc(inm.station_name)}, a ${num(inm.distance_km)} km: `
-            + `chuva ${orNone(inm.total_rain_mm, ' mm')}; dias com 1 mm ou mais: ${orNone(inm.rainy_days, '')}; temperatura média ${orNone(inm.avg_temp_c, ' °C')}; `
-            + `média das máximas ${orNone(inm.mean_max_temp_c, ' °C')}; média das mínimas ${orNone(inm.mean_min_temp_c, ' °C')}.`;
+            + `chuva: ${orNone(inm.total_rain_mm, ' mm')}; dias com 1 mm ou mais: ${orNone(inm.rainy_days, '')}; temperatura média: ${orNone(inm.avg_temp_c, ' °C')}; `
+            + `média das máximas: ${orNone(inm.mean_max_temp_c, ' °C')}; média das mínimas: ${orNone(inm.mean_min_temp_c, ' °C')}.`;
     }
 
     const pair = (canvas, labels, rows, isOn) => drawPair(canvas, labels,

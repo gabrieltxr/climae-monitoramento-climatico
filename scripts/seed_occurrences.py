@@ -75,7 +75,7 @@ HISTORICAL_EVENTS = [
     {
         "municipality": "Jaguarão",
         "region_name": "Sede Urbana",
-        "event_type": "Inundação Ribereinha",
+        "event_type": "Inundação Ribeirinha",
         "occurred_at": datetime(2023, 9, 7, 10, 0, tzinfo=timezone.utc),
         "severity": "Alta",
         "description": "Transbordamento do Rio Jaguarão após acumulado severo de chuvas na bacia fronteiriça, removendo famílias ribeirinhas.",
