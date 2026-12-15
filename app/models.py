@@ -73,6 +73,7 @@ class WeatherObservation(db.Model):
     wind_speed = db.Column(db.Float, nullable=True)
     wind_direction = db.Column(db.Float, nullable=True)  # <-- NOVO (v0.2): Direção em graus (0-360)
     source = db.Column(db.String(120), nullable=False)                  # Ex: "Estimativa atual do modelo (...)"
+    weather_code = db.Column(db.SmallInteger, nullable=True)  # Código WMO (só na estimativa atual)
 
     __table_args__ = (
         db.Index('ix_weather_obs_lookup', 'region_id', 'is_forecast', 'observed_at'),

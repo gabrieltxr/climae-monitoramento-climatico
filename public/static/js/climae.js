@@ -73,6 +73,42 @@ function headlineFor(id, cur, forecast) {
     return `${now}, ${some ? 'com pouca chance de chuva' : 'sem chuva prevista'} nas próximas 24 horas`;
 }
 
+/* Ilustração da condição (código WMO da estimativa atual). Formas chapadas em amarelo e branco. */
+const WX_SUN = '<g class="wx-rays" stroke="#ffd93b" stroke-width="7" stroke-linecap="round">'
+    + '<line x1="100" y1="12" x2="100" y2="28"/><line x1="100" y1="132" x2="100" y2="148"/>'
+    + '<line x1="32" y1="80" x2="48" y2="80"/><line x1="152" y1="80" x2="168" y2="80"/>'
+    + '<line x1="52" y1="32" x2="63" y2="43"/><line x1="137" y1="117" x2="148" y2="128"/>'
+    + '<line x1="148" y1="32" x2="137" y2="43"/><line x1="63" y1="117" x2="52" y2="128"/></g>'
+    + '<circle class="wx-core" cx="100" cy="80" r="36" fill="#ffd93b"/>';
+const WX_MOON = '<g fill="#fff"><circle class="wx-star" cx="48" cy="40" r="3"/><circle class="wx-star" cx="164" cy="34" r="2.5"/><circle class="wx-star" cx="40" cy="112" r="2"/></g>'
+    + '<path class="wx-core" d="M118 34 a46 46 0 1 0 32 76 a38 38 0 0 1 -32 -76 z" fill="#ffd93b"/>';
+const wxCloud = (fill, transform, cls = '') => `<g transform="${transform}"><path class="wx-cloud ${cls}" fill="${fill}" d="M58 120 h92 a28 28 0 0 0 0-56 a40 40 0 0 0-74-8 a30 30 0 0 0-18 64 z"/></g>`;
+const wxDrops = (color, cls = '') => `<g class="${cls}" stroke="${color}" stroke-width="5" stroke-linecap="round">`
+    + [70, 100, 130].map((x) => `<line class="wx-drop" x1="${x}" y1="112" x2="${x - 6}" y2="126"/>`).join('') + '</g>';
+const wxSnow = '<g class="wx-snow" fill="#fff">' + [70, 100, 130].map((x) => `<circle class="wx-drop" cx="${x}" cy="118" r="5"/>`).join('') + '</g>';
+
+function weatherArt(code, isDay, rainingNow) {
+    const sky = isDay === false ? WX_MOON : WX_SUN;
+    const small = `<g transform="translate(-26 -16) scale(.85)">${sky}</g>`;
+    if (code >= 95) return ['Tempestade', wxCloud('#c7d2ff', 'translate(0 -24)') + wxDrops('#fff') + '<path class="wx-bolt" d="M104 98 L84 130 h18 l-10 26 L124 116 h-18 l10 -18 z" fill="#ffd93b"/>'];
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ['Neve', wxCloud('#fff', 'translate(0 -20)') + wxSnow];
+    if (code >= 51 && code <= 57) return ['Garoa', wxCloud('#fff', 'translate(0 -20)') + wxDrops('#ffd93b')];
+    if (code >= 61 || rainingNow) return ['Chuva', wxCloud('#fff', 'translate(0 -20)') + wxDrops('#ffd93b')];
+    if (code === 45 || code === 48) return ['Nevoeiro', wxCloud('#a9c4ff', 'translate(0 -26)') + '<g class="wx-fog" stroke="#fff" stroke-width="7" stroke-linecap="round"><line x1="40" y1="118" x2="150" y2="118"/><line x1="60" y1="138" x2="170" y2="138"/></g>'];
+    if (code === 3) return ['Nublado', wxCloud('#a9c4ff', 'translate(-28 -18) scale(.9)', 'back') + wxCloud('#fff', 'translate(10 18)')];
+    if (code === 2) return ['Parcialmente nublado', small + wxCloud('#fff', 'translate(20 22)')];
+    return [code === 1 ? 'Poucas nuvens' : 'Céu limpo', sky];
+}
+
+function renderWeatherArt(cur) {
+    const show = cur && !cur.stale && Number.isInteger(cur.weather_code);
+    $('wxArt').hidden = !show;
+    if (!show) return;
+    const [label, body] = weatherArt(cur.weather_code, cur.is_day, cur.precipitation_mm >= 0.2);
+    $('wxSvg').innerHTML = `<svg viewBox="0 0 200 160" focusable="false">${body}</svg>`;
+    $('wxLabel').textContent = label;
+}
+
 async function loadRegionWeather(id) {
     const data = await getJSON(`/api/weather/${id}`);
     if (!isCurrent(id)) return;
@@ -80,6 +116,7 @@ async function loadRegionWeather(id) {
     const forecast = Array.isArray(data.forecast_24h) ? data.forecast_24h : [];
 
     $('headline').textContent = headlineFor(id, cur, forecast);
+    renderWeatherArt(cur);
     $('valTemp').textContent = num(cur?.temperature_c, ' °C');
     $('valHum').textContent = num(cur?.humidity_percent, '%', 0);
     $('valWind').textContent = hasValue(cur?.wind_speed_kmh) ? `${num(cur.wind_speed_kmh, ' km/h')} ${degreesToCardinal(cur.wind_direction)}` : '--';
@@ -459,6 +496,7 @@ function selectClosestRegion({ latitude, longitude, accuracy }) {
 /* ---------- Localidade e atualização ---------- */
 function weatherFailed() {
     $('headline').textContent = 'Não foi possível atualizar a previsão';
+    $('wxArt').hidden = true;
     $('staleNotice').hidden = false;
     $('staleNotice').textContent = 'Verifique a conexão e recarregue a página. Os valores abaixo podem ser antigos ou de outra localidade.';
 }

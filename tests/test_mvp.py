@@ -1707,6 +1707,7 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
         with db.engine.begin() as conn:
             for col in sorted(later_columns):
                 conn.execute(text(f"ALTER TABLE monthly_climate_summaries DROP COLUMN {col}"))
+            conn.execute(text("ALTER TABLE weather_observations DROP COLUMN weather_code"))  # 0009
         db.session.add(Region(municipality="Pelotas", name="Pelotas (Centro)", latitude=-31.7, longitude=-52.3))
         db.session.commit()
 
@@ -1715,8 +1716,9 @@ def test_legacy_create_all_database_is_stamped_and_upgraded(tmp_path):
         assert later_tables <= set(inspect(db.engine).get_table_names())
         cols = {c["name"] for c in inspect(db.engine).get_columns("monthly_climate_summaries")}
         assert later_columns <= cols
+        assert "weather_code" in {c["name"] for c in inspect(db.engine).get_columns("weather_observations")}
         with db.engine.connect() as conn:
-            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0008_rate_limit_hits"
+            assert conn.execute(text("select version_num from alembic_version")).scalar() == "0009_weather_code"
         assert _schema_diffs() == []
         db.session.remove()
         db.engine.dispose()
@@ -2674,6 +2676,31 @@ def test_save_region_weather_batches_and_does_not_duplicate(client):
     assert sum(f.temperature_c == 20.0 for f in forecasts) == 24
     oldest = WeatherObservation.query.order_by(WeatherObservation.observed_at.asc()).first()
     assert oldest.temperature_c == 10.0  # hora passada já gravada não é reescrita
+
+
+def test_weather_code_is_saved_and_returned_with_day_flag(client):
+    from app.collectors.open_meteo import save_region_weather
+    region = Region.query.first()
+    save_region_weather(region, _open_meteo_payload(18.0))
+    current = WeatherObservation.query.filter_by(is_forecast=False).order_by(
+        WeatherObservation.observed_at.desc()).first()
+    assert current.weather_code == 1
+    assert all(f.weather_code is None for f in WeatherObservation.query.filter_by(is_forecast=True))
+
+    cur = client.get(f"/api/weather/{region.id}").get_json()["current"]
+    assert cur["weather_code"] == 1
+    assert isinstance(cur["is_day"], bool)
+
+
+def test_is_daytime_follows_the_sun_in_rio_grande():
+    from app.services.current_conditions import is_daytime
+    lat, lon = -32.18, -52.16  # Cassino; em dezembro o sol nasce ~05h25 e se põe ~19h55 (UTC-3)
+    day = lambda h, m=0: is_daytime(lat, lon, datetime(2026, 12, 15, h, m, tzinfo=timezone.utc))
+    assert not day(3) and not day(8, 0)
+    assert day(9) and day(15) and day(22, 30)
+    assert not day(23, 30)
+    # Inverno: às 07h30 locais (10h30 UTC) de junho ainda é noite.
+    assert not is_daytime(lat, lon, datetime(2026, 6, 21, 10, 0, tzinfo=timezone.utc))
 
 
 def test_collect_all_regions_stops_at_budget(client, monkeypatch):
