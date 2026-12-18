@@ -101,11 +101,17 @@ function initMap() {
 
     // A chave vem do .env (CARTO_BASEMAPS_KEY); sem ela a CARTO devolve tiles "API KEY REQUIRED".
     const keyParam = cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : '';
-    L.tileLayer(`https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png${keyParam}`, {
+    // Fundo claro de dia, escuro à noite (tema.js).
+    const tileUrl = () => {
+        const style = document.documentElement.dataset.theme === 'dark' ? 'dark_nolabels' : 'voyager_nolabels';
+        return `https://{s}.basemaps.cartocdn.com/rastertiles/${style}/{z}/{x}/{y}.png${keyParam}`;
+    };
+    const tiles = L.tileLayer(tileUrl(), {
         maxZoom: 19,
         subdomains: 'abcd',
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
     }).addTo(map);
+    document.addEventListener('climae:theme', () => tiles.setUrl(tileUrl()));
 
     markersLayer = L.layerGroup().addTo(map);
     thermalOverlay = makeThermalOverlay();
