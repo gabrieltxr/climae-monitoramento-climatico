@@ -16,10 +16,20 @@ Chart.defaults.font.family = "'Hanken Grotesk', system-ui, sans-serif";
 Chart.defaults.font.size = 13;
 Chart.defaults.animation = false;
 const charts = {};
+const chartArgs = {};
+
+// Cores dos gráficos vêm do CSS ("--ch-..."), para acompanhar o tema claro/escuro.
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const themed = (v) => (Array.isArray(v) ? v.map(themed) : typeof v === 'string' && v.startsWith('--') ? cssVar(v) : v);
 
 // Duas medidas = duas faixas, cada uma com sua escala, no mesmo eixo horizontal (nunca eixo duplo).
-function drawPair(id, labels, top, bottom, colors) {
+function drawPair(id, labels, rawTop, rawBottom, rawColors) {
     charts[id]?.destroy();
+    chartArgs[id] = [labels, rawTop, rawBottom, rawColors];
+    const paint = (o) => ({ ...o, color: themed(o.color), fill: themed(o.fill), legend: themed(o.legend) });
+    const top = paint(rawTop);
+    const bottom = paint(rawBottom);
+    const colors = { text: themed(rawColors.text), grid: themed(rawColors.grid) };
     const scale = (cfg, extra) => ({
         stack: 'faixas', offset: true, border: { display: false }, grid: { color: colors.grid },
         ticks: { color: colors.text, maxTicksLimit: 4, callback: (v) => num(v, cfg.tick) }, ...extra,
@@ -55,6 +65,11 @@ function drawPair(id, labels, top, bottom, colors) {
         },
     });
 }
+
+// Virou dia/noite (tema.js): redesenha os gráficos com as cores do novo tema.
+document.addEventListener('climae:theme', () => {
+    Object.entries(chartArgs).forEach(([id, args]) => drawPair(id, ...args));
+});
 
 /* ---------- 01. Condições atuais e previsão ---------- */
 function headlineFor(id, cur, forecast) {
@@ -147,11 +162,12 @@ async function loadRegionWeather(id) {
     $('forecastEmpty').hidden = forecast.length > 0;
     charts.forecastChart?.destroy();
     delete charts.forecastChart;
+    delete chartArgs.forecastChart;
     if (!forecast.length) return;
     drawPair('forecastChart', forecast.map((f) => `${parseInt(formatBRT(f.time, true), 10)}h`),
-        { label: 'Temperatura', data: forecast.map((f) => f.temperature_c), unit: ' °C', tick: '°', color: '#ffffff', fill: '#4c8dff' },
-        { label: 'Chance de chuva', data: forecast.map((f) => f.rain_probability), unit: '%', tick: '%', color: '#a8dcff', max: 100 },
-        { text: '#ffffff', grid: 'rgba(255,255,255,.22)' });
+        { label: 'Temperatura', data: forecast.map((f) => f.temperature_c), unit: ' °C', tick: '°', color: '--ch-hero-line', fill: '--ch-hero-fill' },
+        { label: 'Chance de chuva', data: forecast.map((f) => f.rain_probability), unit: '%', tick: '%', color: '--ch-hero-bar', max: 100 },
+        { text: '--ch-hero-text', grid: '--ch-hero-grid' });
 }
 
 function renderWarnings(list) {
@@ -419,9 +435,9 @@ async function loadClimateHistory(id) {
     }
 
     const pair = (canvas, labels, rows, isOn) => drawPair(canvas, labels,
-        { label: 'Temperatura média', data: rows.map((r) => r.avg_temp_c), unit: ' °C', tick: '°', color: '#d9480f' },
-        { label: 'Chuva', data: rows.map((r) => r.total_rain_mm), unit: ' mm', tick: ' mm', weight: 2, color: rows.map((r) => (isOn(r) ? '#2740d6' : '#a3b1f0')), legend: '#2740d6' },
-        { text: '#4a5480', grid: '#e3e7f6' });
+        { label: 'Temperatura média', data: rows.map((r) => r.avg_temp_c), unit: ' °C', tick: '°', color: '--ch-temp' },
+        { label: 'Chuva', data: rows.map((r) => r.total_rain_mm), unit: ' mm', tick: ' mm', weight: 2, color: rows.map((r) => (isOn(r) ? '--ch-rain' : '--ch-rain-off')), legend: '--ch-rain' },
+        { text: '--ch-text', grid: '--ch-grid' });
     const normals = data.normals_annual || [];
     pair('chartAnnualNormals', normals.map((n) => MONTHS[n.month - 1]), normals, (n) => n.month === data.selected_month);
     const series = data.yearly_series_for_month || [];
